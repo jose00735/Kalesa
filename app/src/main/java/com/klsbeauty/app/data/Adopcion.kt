@@ -60,7 +60,7 @@ class Adopcion(private val ctx: Context) {
     val visitas: Flow<Map<String, List<Long>>> = ctx.usoStore.data.map { leer(it) }
 
     /** Anota que hoy se abrió la sección (una vez por día). */
-    suspend fun registrar(ruta: String, hoy: Long = LocalDate.now().toEpochDay()) {
+    suspend fun registrar(ruta: String, hoy: Long = com.klsbeauty.app.Reloj.hoy().toEpochDay()) {
         val base = ruta.substringBefore('?').substringBefore('/')
         if (meta(base) == null) return
         ctx.usoStore.edit { p ->
@@ -76,7 +76,7 @@ class Adopcion(private val ctx: Context) {
      * Secciones atrasadas, de la más importante a la menos (las diarias primero).
      * No se reclama nada hasta que la app lleva en uso al menos el tiempo esperado de esa sección.
      */
-    suspend fun atrasadas(hoy: Long = LocalDate.now().toEpochDay()): List<Atraso> {
+    suspend fun atrasadas(hoy: Long = com.klsbeauty.app.Reloj.hoy().toEpochDay()): List<Atraso> {
         val p = ctx.usoStore.data.first()
         val desde = p[K.desde]?.toLongOrNull() ?: return emptyList()
         return calcular(leer(p), desde, hoy)
@@ -91,7 +91,7 @@ class Adopcion(private val ctx: Context) {
     }
 
     /** Resumen para el gerente: uso de los últimos 30 días frente a lo esperado. */
-    suspend fun resumen(hoy: Long = LocalDate.now().toEpochDay()): String {
+    suspend fun resumen(hoy: Long = com.klsbeauty.app.Reloj.hoy().toEpochDay()): String {
         val dias = visitas.first()
         val atrasos = atrasadas(hoy).associateBy { it.meta.ruta }
         return metas.joinToString("\n") { m ->

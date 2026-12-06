@@ -17,7 +17,7 @@ object Compartir {
     private fun carpeta(ctx: Context) = File(ctx.cacheDir, "reports").also { it.mkdirs() }
     private fun uri(ctx: Context, f: File) = FileProvider.getUriForFile(ctx, ctx.packageName + ".fileprovider", f)
 
-    fun png(ctx: Context, b: Bitmap): File = File(carpeta(ctx), "Kalesa_anuncio_${System.currentTimeMillis()}.png").also { f ->
+    fun png(ctx: Context, b: Bitmap): File = File(carpeta(ctx), "Kalesa_anuncio_${com.klsbeauty.app.Reloj.ms()}.png").also { f ->
         f.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
@@ -27,7 +27,7 @@ object Compartir {
         val pg = doc.startPage(PdfDocument.PageInfo.Builder(420, 595, 1).create())
         pg.canvas.drawBitmap(b, null, RectF(0f, 0f, 420f, 595f), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
         doc.finishPage(pg)
-        val f = File(carpeta(ctx), "Kalesa_afiche_A5_${System.currentTimeMillis()}.pdf")
+        val f = File(carpeta(ctx), "Kalesa_afiche_A5_${com.klsbeauty.app.Reloj.ms()}.pdf")
         f.outputStream().use { doc.writeTo(it) }; doc.close()
         return f
     }
@@ -51,7 +51,7 @@ object Compartir {
     fun aGaleria(ctx: Context, b: Bitmap): Boolean {
         if (Build.VERSION.SDK_INT < 29) return false
         val v = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, "Kalesa_${System.currentTimeMillis()}.png")
+            put(MediaStore.Images.Media.DISPLAY_NAME, "Kalesa_${com.klsbeauty.app.Reloj.ms()}.png")
             put(MediaStore.Images.Media.MIME_TYPE, "image/png")
             put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Kalesa")
         }

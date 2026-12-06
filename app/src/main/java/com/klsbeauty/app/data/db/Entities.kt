@@ -37,7 +37,7 @@ data class ClientEntity(
     val attentionPref: String = "",
     val careNotes: String = "",
     val dataConsent: Boolean = false,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = com.klsbeauty.app.Reloj.ms()
 )
 
 @Entity(tableName = "visitas", indices = [Index(value = ["clientId"]), Index(value = ["day"])])
@@ -178,13 +178,13 @@ data class PhotoEntity(
     val clientId: Long,
     val path: String,
     val caption: String = "",
-    val takenAt: Long = System.currentTimeMillis()
+    val takenAt: Long = com.klsbeauty.app.Reloj.ms()
 )
 
 @Entity(tableName = "historial", indices = [Index(value = ["at"]), Index(value = ["tabla", "entityId"]), Index(value = ["lote"])])
 data class ChangeEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
-    val at: Long = System.currentTimeMillis(),
+    val at: Long = com.klsbeauty.app.Reloj.ms(),
     val tabla: String,
     val entityId: Long,
     val accion: String,
@@ -202,7 +202,7 @@ data class ChangeEntity(
 @Entity(tableName = "solicitudes", indices = [Index(value = ["estado"]), Index(value = ["clave"])])
 data class SolicitudEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
-    val creada: Long = System.currentTimeMillis(),
+    val creada: Long = com.klsbeauty.app.Reloj.ms(),
     val tipo: String,
     val titulo: String,
     val detalle: String = "",
@@ -236,7 +236,7 @@ data class SolicitudEntity(
 @Entity(tableName = "gerente_notas", indices = [Index(value = ["at"])])
 data class NotaGerente(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
-    val at: Long = System.currentTimeMillis(),
+    val at: Long = com.klsbeauty.app.Reloj.ms(),
     val tipo: String,
     val area: String = "GENERAL",
     val texto: String,
@@ -255,8 +255,8 @@ data class EstrategiaEntity(
     val columna: String = IDEA,
     val origen: String = "DUEÑA",
     val clave: String = "",
-    val creada: Long = System.currentTimeMillis(),
-    val actualizada: Long = System.currentTimeMillis(),
+    val creada: Long = com.klsbeauty.app.Reloj.ms(),
+    val actualizada: Long = com.klsbeauty.app.Reloj.ms(),
     val inicio: Long? = null,
     val fin: Long? = null,
     val medir: String = "",
@@ -282,7 +282,7 @@ data class PlanEntity(
     val vigenciaDias: Int = 30,
     val beneficio: String = "",
     val activo: Boolean = true,
-    val creado: Long = System.currentTimeMillis()
+    val creado: Long = com.klsbeauty.app.Reloj.ms()
 )
 
 /** Cuántas veces por periodo incluye un plan cada servicio. */
@@ -331,7 +331,7 @@ data class ChatDiaEntity(
     val dia: Long,
     val titulo: String = "",
     val mensajes: Int = 0,
-    val ultimo: Long = System.currentTimeMillis()
+    val ultimo: Long = com.klsbeauty.app.Reloj.ms()
 )
 
 /** Un mensaje del chat con el gerente (solo lo que se ve: lo de la dueña y lo del gerente). */
@@ -340,7 +340,7 @@ data class ChatDiaEntity(
 data class ChatMensajeEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
     val diaId: Long,
-    val at: Long = System.currentTimeMillis(),
+    val at: Long = com.klsbeauty.app.Reloj.ms(),
     val rol: String,
     val texto: String,
     val error: Boolean = false

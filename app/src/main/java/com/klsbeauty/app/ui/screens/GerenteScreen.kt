@@ -116,7 +116,7 @@ private fun Solicitudes(c: AppContainer, cfg: IaConfig, nav: NavHostController) 
                 if (s.detalle.isNotBlank()) Text(s.detalle, color = Kls.Gris, fontSize = 13.sp, maxLines = 3)
                 Row {
                     Text(millisToText(s.creada) + if (s.origen == "IA") " · pedido por la IA" else "", color = Kls.Gris, fontSize = 11.sp, modifier = Modifier.weight(1f))
-                    s.vence?.takeIf { pendiente && it < System.currentTimeMillis() }?.let { Text("Vencido", color = Kls.NoTexto, fontSize = 11.sp) }
+                    s.vence?.takeIf { pendiente && it < com.klsbeauty.app.Reloj.ms() }?.let { Text("Vencido", color = Kls.NoTexto, fontSize = 11.sp) }
                 }
                 if (s.respuesta.isNotBlank()) Text("↳ ${s.respuesta}", color = Kls.Texto, fontSize = 12.sp)
             }

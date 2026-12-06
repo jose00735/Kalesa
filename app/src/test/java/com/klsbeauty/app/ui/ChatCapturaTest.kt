@@ -42,16 +42,18 @@ class ChatCapturaTest {
         compose.onRoot().captureRoboImage("build/chat/login_crear.png")
     }
 
-    @Test fun seccionAlibaba() {
+    @Test fun seccionGratis() {
         val c = AppContainer(ApplicationProvider.getApplicationContext())
-        val q = com.klsbeauty.app.ai.EstadoQwen(activo = true, cuentaActiva = "a",
-            cuentas = listOf(com.klsbeauty.app.ai.CuentaQwen("a", "Cuenta de Jose", key = "sk-123456abcd"), com.klsbeauty.app.ai.CuentaQwen("b", "Cuenta del salón", key = "sk-9999wxyz")),
-            agotados = mapOf("a" to setOf("qwen-plus", "qwen-flash")), uso = mapOf("a" to mapOf("qwen-plus" to 1_000_000L, "qwen-flash" to 1_000_000L, "qwen-turbo" to 84_000L)),
-            ultimo = mapOf(com.klsbeauty.app.ai.Tarea.ANUNCIOS to "qwen-turbo"))
+        val ahora = System.currentTimeMillis()
+        val g = com.klsbeauty.app.ai.EstadoGratis(activo = true,
+            cuentas = listOf(com.klsbeauty.app.ai.CuentaGratis("a", "Gemini de Jose", com.klsbeauty.app.ai.Servicio.GEMINI, "AIza123456abcd"),
+                com.klsbeauty.app.ai.CuentaGratis("b", "Groq del salón", com.klsbeauty.app.ai.Servicio.GROQ, "gsk_9999wxyz")),
+            pausas = mapOf("a|gemini-3.8-flash" to ahora + 3_600_000), uso = mapOf("a" to mapOf("gemini-3.8-flash" to 840_000L), "b" to mapOf("llama-3.3-70b-versatile" to 52_000L)),
+            ultimo = mapOf(com.klsbeauty.app.ai.Tarea.ANUNCIOS to "Groq · llama-3.3-70b-versatile"))
         compose.setContent { KlsTheme { androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.background(com.klsbeauty.app.ui.theme.Kls.Fondo).verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(16.dp)) {
-            com.klsbeauty.app.ui.screens.SeccionQwen(c, q, true) {} } } }
+            com.klsbeauty.app.ui.screens.SeccionGratis(c, g, true) {} } } }
         compose.waitForIdle()
-        compose.onRoot().captureRoboImage("build/chat/ajustes_alibaba.png")
+        compose.onRoot().captureRoboImage("build/chat/ajustes_gratis.png")
     }
 
     @Test fun arranqueDemoRecorridoYAviso() {

@@ -32,7 +32,7 @@ fun TeamScreen(c: AppContainer) {
     var editando by remember { mutableStateOf<StaffEntity?>(null) }
     var borrar by remember { mutableStateOf<StaffEntity?>(null) }
     val guardar = rememberGuardar(c, Tablas.equipo)
-    val ym = YearMonth.now()
+    val ym = java.time.YearMonth.from(com.klsbeauty.app.Reloj.hoy())
     val m = b.month(ym)
     val costo = Metrics.employeeCost(b.s)
     val ticketPromedio = if (m.ticket > 0) m.ticket else 100_000.0
@@ -173,7 +173,7 @@ fun MarketScreen(c: AppContainer) {
             FieldSpec("precio", "Precio", (p?.price ?: 0L).toString(), FieldType.MONEY),
             FieldSpec("fuente", "Salón o fuente", p?.source.orEmpty()),
             FieldSpec("ciudad", "Ciudad / barrio", p?.city ?: "Santa Marta"),
-            FieldSpec("fecha", "Fecha (AAAA-MM)", p?.date ?: YearMonth.now().toString())
+            FieldSpec("fecha", "Fecha (AAAA-MM)", p?.date ?: java.time.YearMonth.from(com.klsbeauty.app.Reloj.hoy()).toString())
         ), { precioForm = false; precioEdit = null }) { f ->
             gP(p, (p ?: MarketPriceEntity(date = "", city = "", source = "", observed = "", price = 0)).copy(
                 serviceId = b.services.firstOrNull { it.name == f["servicio"] }?.id, observed = f["obs"].orEmpty().trim(),
@@ -188,7 +188,7 @@ fun MarketScreen(c: AppContainer) {
             FieldSpec("modo", "Modalidad", s?.mode ?: "Tiempo completo"),
             FieldSpec("min", "Pago mínimo", (s?.payMin ?: 0L).toString(), FieldType.MONEY),
             FieldSpec("max", "Pago máximo", (s?.payMax ?: 0L).toString(), FieldType.MONEY),
-            FieldSpec("anio", "Año", s?.year ?: LocalDate.now().year.toString()),
+            FieldSpec("anio", "Año", s?.year ?: com.klsbeauty.app.Reloj.hoy().year.toString()),
             FieldSpec("fuente", "Fuente", s?.source.orEmpty())
         ), { sueldoForm = false; sueldoEdit = null }) { f ->
             gS(s, (s ?: LaborRefEntity(year = "", city = "", role = "", mode = "", payMin = 0, payMax = 0, source = "")).copy(

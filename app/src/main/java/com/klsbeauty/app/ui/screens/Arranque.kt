@@ -63,7 +63,7 @@ fun ArranqueScreen(c: AppContainer, onListo: () -> Unit) {
     var ciudad by remember(s.city) { mutableStateOf(s.city) }
     var etapa by remember { mutableStateOf("") }
     val logo = remember { ctx.assets.open("marca/logo_azul.png").use { android.graphics.BitmapFactory.decodeStream(it) }.asImageBitmap() }
-    val conectado = listOf(Motor.QWEN, Motor.LOCAL, Motor.CLAUDE).firstOrNull { cfg.listo(it) }
+    val conectado = listOf(Motor.GRATIS, Motor.LOCAL, Motor.CLAUDE).firstOrNull { cfg.listo(it) }
 
     fun usar(m: Motor) = scope.launch {
         c.ia.modo(ModoIa.GERENTE); c.ia.motorGerente(m)
@@ -80,7 +80,7 @@ fun ArranqueScreen(c: AppContainer, onListo: () -> Unit) {
                 Text("Conecta a tu gerente", style = MaterialTheme.typography.headlineSmall, color = Kls.Azul, textAlign = TextAlign.Center)
                 Text("Tu gerente revisa el negocio, te pide lo importante y te acompaña a usar la app. Primero necesita un motor de inteligencia artificial.",
                     color = Kls.Gris, textAlign = TextAlign.Center, fontSize = 14.sp)
-                OpcionMotor("Qwen · Alibaba Cloud", "Recomendado para empezar: cuota gratis por 90 días en cada modelo.", cfg.listo(Motor.QWEN)) { asistente = Motor.QWEN }
+                OpcionMotor("Gratis en la nube", "Recomendado para empezar: Gemini, Groq u OpenRouter, sin tarjeta.", cfg.listo(Motor.GRATIS)) { asistente = Motor.GRATIS }
                 OpcionMotor("Tu PC (Estación Kalesa)", "Gratis y privado; la PC debe estar encendida.", cfg.listo(Motor.LOCAL)) { asistente = Motor.LOCAL }
                 OpcionMotor("Claude", "El más capaz; se paga por uso.", cfg.listo(Motor.CLAUDE)) { asistente = Motor.CLAUDE }
                 Button(onClick = { conectado?.let { usar(it) }; paso = 2 }, enabled = conectado != null, shape = RoundedCornerShape(12.dp),
@@ -133,7 +133,7 @@ fun ArranqueScreen(c: AppContainer, onListo: () -> Unit) {
     }
 
     when (asistente) {
-        Motor.QWEN -> AsistenteQwen(onDismiss = { asistente = null }) { n, r, k -> scope.launch { c.ia.qwenAgregar(n, r, k); usar(Motor.QWEN) } }
+        Motor.GRATIS -> AsistenteGratis(onDismiss = { asistente = null }) { n, s, k, cat -> scope.launch { c.ia.gratisAgregar(n, s, k, cat); usar(Motor.GRATIS) } }
         Motor.LOCAL -> EmparejarDialog(onDismiss = { asistente = null }) { u, t, n -> scope.launch { c.ia.local(u, t, n); usar(Motor.LOCAL) } }
         Motor.CLAUDE -> AsistenteClaude(onDismiss = { asistente = null }) { k, m -> scope.launch { c.ia.claude(k, m); usar(Motor.CLAUDE) } }
         else -> {}
@@ -225,20 +225,20 @@ suspend fun estadoNegocio(c: AppContainer): List<String> {
     val r = c.repo
     val s = c.settings.current()
     val servicios = r.services.list(); val visitas = r.visits.list(); val fijos = r.fixedCosts.list()
-    val m = Metrics.month(YearMonth.now(), visitas, servicios.associateBy { it.id }, fijos, r.expenses.all().first(), s, r.staff.list().count { it.active })
+    val m = Metrics.month(java.time.YearMonth.from(com.klsbeauty.app.Reloj.hoy()), visitas, servicios.associateBy { it.id }, fijos, r.expenses.all().first(), s, r.staff.list().count { it.active })
     val mc = if (m.ventas > 0) m.mcPct else Metrics.catalogMarginPct(servicios, s.variableCostPct)
     val pe = Metrics.breakEven(Metrics.fixedTotal(fijos), mc)
     val clientas = r.clients.list()
-    val ahora = System.currentTimeMillis()
+    val ahora = com.klsbeauty.app.Reloj.ms()
     val citas = r.appointments.all().first().count { it.startMillis in ahora..(ahora + 7 * 86_400_000L) && it.status != "Cancelada" }
     val pedir = r.products.list().count { Metrics.stockStatus(it) != StockStatus.OK }
     return buildList {
         if (c.settings.demo.first()) add("Estás en la demostración: todo lo que ves es inventado.")
-        val hoy = LocalDate.now()
+        val hoy = com.klsbeauty.app.Reloj.hoy()
         val ritmo = pe * (hoy.dayOfMonth - 1).coerceAtLeast(1) / hoy.lengthOfMonth()
         add(if (m.ventas > 0) "Ventas del mes: ${Fmt.money(m.ventas)}, el ${(m.ventas * 100 / ritmo.coerceAtLeast(1.0)).toInt()} % de lo que toca a esta altura para cubrir los gastos (punto de equilibrio: ${Fmt.money(pe)} al mes)."
             else "Este mes no hay ventas registradas. Tu punto de equilibrio es ${Fmt.money(pe)} al mes.")
-        val pasado = Metrics.month(YearMonth.now().minusMonths(1), visitas, servicios.associateBy { it.id }, fijos, r.expenses.all().first(), s, r.staff.list().count { it.active })
+        val pasado = Metrics.month(java.time.YearMonth.from(com.klsbeauty.app.Reloj.hoy()).minusMonths(1), visitas, servicios.associateBy { it.id }, fijos, r.expenses.all().first(), s, r.staff.list().count { it.active })
         if (pasado.ventas > 0) add("El mes pasado: ${Fmt.money(pasado.ventas)} · utilidad ${Fmt.money(pasado.utilidad)}.")
         if (clientas.isEmpty()) add("Todavía no hay clientas registradas.")
         else Metrics.clientStats(clientas, visitas, s).let { st ->
@@ -370,7 +370,7 @@ fun AvisoGerenteDialog(c: AppContainer, a: AvisoGerente, nav: NavHostController,
                     }
                     if (a.pedidos.size > 5) Text("y ${a.pedidos.size - 5} más en Pedidos", color = Kls.Gris, fontSize = 12.sp)
                 }
-                a.nota?.takeIf { System.currentTimeMillis() - it.at < 7 * 86_400_000L }?.let { n ->
+                a.nota?.takeIf { com.klsbeauty.app.Reloj.ms() - it.at < 7 * 86_400_000L }?.let { n ->
                     Text("LO ÚLTIMO QUE ANOTÓ", color = Kls.Oro, fontSize = 11.sp, letterSpacing = 2.sp)
                     Text(n.texto, fontSize = 13.sp, color = Kls.Gris, maxLines = 4)
                 }

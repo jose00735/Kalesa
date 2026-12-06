@@ -69,3 +69,17 @@ pub fn ip_local() -> Option<std::net::IpAddr> {
 pub fn nombre_pc() -> String {
     std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_else(|_| "PC".into())
 }
+
+/// Hora local de la PC (HH:MM:SS) para el detalle de las descargas.
+pub fn hora_local() -> String {
+    #[cfg(windows)]
+    {
+        let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+        return format!("{:02}:{:02}:{:02}", t.wHour, t.wMinute, t.wSecond);
+    }
+    #[allow(unreachable_code)]
+    {
+        let s = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) % 86_400;
+        format!("{:02}:{:02}:{:02} UTC", s / 3600, s / 60 % 60, s % 60)
+    }
+}

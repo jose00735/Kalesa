@@ -241,8 +241,8 @@ private fun Escribiendo() {
 private val fechaFmt = DateTimeFormatter.ofPattern("EEEE d 'de' MMMM", Locale("es", "CO"))
 
 private fun nombreDia(d: LocalDate): String = when (d) {
-    LocalDate.now() -> "Hoy"
-    LocalDate.now().minusDays(1) -> "Ayer"
+    com.klsbeauty.app.Reloj.hoy() -> "Hoy"
+    com.klsbeauty.app.Reloj.hoy().minusDays(1) -> "Ayer"
     else -> d.format(fechaFmt).replaceFirstChar { it.uppercase(Locale.ROOT) }
 }
 

@@ -186,7 +186,7 @@ fun EstudioScreen(c: AppContainer, nav: NavHostController, promoId: Long? = null
 
     /** Los servicios más vendidos en 60 días; si aún no hay ventas, los de mayor precio. */
     fun masVendidos(lista: List<ServiceEntity>, n: Int): List<Long> {
-        val desde = LocalDate.now().minusDays(60).toEpochDay()
+        val desde = com.klsbeauty.app.Reloj.hoy().minusDays(60).toEpochDay()
         val cuenta = b.visits.filter { it.day >= desde }.groupingBy { it.serviceId }.eachCount()
         return lista.sortedWith(compareByDescending<ServiceEntity> { cuenta[it.id] ?: 0 }.thenByDescending { it.price }).take(n).map { it.id }
     }

@@ -41,7 +41,7 @@ fun SettingsScreen(c: AppContainer, nav: NavHostController? = null) {
     var clave by remember { mutableStateOf(false) }
     var restaurar by remember { mutableStateOf<File?>(null) }
     val guardar = rememberGuardar(c, Tablas.ajustes)
-    val ahora = System.currentTimeMillis()
+    val ahora = com.klsbeauty.app.Reloj.ms()
     val fmt = remember { SimpleDateFormat("yyyyMMdd_HHmm", Locale.US) }
 
     val exportar = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->

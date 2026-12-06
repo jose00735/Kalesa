@@ -1,2 +1,6 @@
 [target.x86_64-pc-windows-gnu]
 linker = "x86_64-w64-mingw32-gcc"
+
+# Compilado en Windows con MSVC: runtime de C dentro del .exe (no pide instalar Visual C++ en la otra PC)
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

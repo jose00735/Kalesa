@@ -25,7 +25,7 @@ fun RetentionScreen(c: AppContainer, nav: NavHostController? = null) {
     val r = remember(b.clients, b.visits, meses) { Metrics.retention(b.clients, b.visits, meses) }
     val stats = remember(b.clients, b.visits, b.s) { Metrics.clientStats(b.clients, b.visits, b.s) }
     val enRiesgo = stats.filter { it.status == ClientStatus.RIESGO }
-    val hoy = LocalDate.now().toEpochDay()
+    val hoy = com.klsbeauty.app.Reloj.hoy().toEpochDay()
     val nuevas = stats.filter { s -> s.visits > 0 && (b.visits.filter { it.clientId == s.client.id }.minOf { it.day }) <= hoy - 45 }
     val volvieron = nuevas.count { it.visits >= 2 }
     val retorno = if (nuevas.isEmpty()) 0.0 else volvieron.toDouble() / nuevas.size
@@ -34,7 +34,7 @@ fun RetentionScreen(c: AppContainer, nav: NavHostController? = null) {
     val gastoMensual = if (activas > 0) ventas3 / 3.0 / activas else 0.0
     val ltv = gastoMensual * 24 * Metrics.catalogMarginPct(b.services, b.s.variableCostPct).coerceAtLeast(0.3)
     val mercadeo = b.fixed.filter { it.type == "Mercadeo" }.sumOf { it.monthly }
-    val nuevasMes = b.month(java.time.YearMonth.now()).clientasNuevas
+    val nuevasMes = b.month(java.time.YearMonth.from(com.klsbeauty.app.Reloj.hoy())).clientasNuevas
     val cac = if (nuevasMes > 0) mercadeo.toDouble() / nuevasMes else 0.0
 
     LazyColumn(contentPadding = PaddingValues(16.dp, 12.dp, 16.dp, 32.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

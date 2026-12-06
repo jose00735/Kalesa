@@ -44,7 +44,7 @@ fun TableroScreen(c: AppContainer) {
     val fechas = remember { Calendario.proximas(dias = 75) }
 
     suspend fun mover(e: EstrategiaEntity, col: String, resultado: String = e.resultado) {
-        val ahora = System.currentTimeMillis()
+        val ahora = com.klsbeauty.app.Reloj.ms()
         c.repo.estrategias.upsert(e.copy(columna = col, actualizada = ahora, resultado = resultado,
             inicio = if (col == EN_CURSO && e.inicio == null) ahora else e.inicio, fin = if (col == HECHA) ahora else e.fin))
         c.repo.notas.upsert(NotaGerente(tipo = if (col == HECHA) "RESULTADO" else "DECISION", area = e.area,
@@ -121,7 +121,7 @@ fun TableroScreen(c: AppContainer) {
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { scope.launch { c.repo.estrategias.upsert(e.copy(titulo = titulo, descripcion = desc, medir = medir, resultado = res, actualizada = System.currentTimeMillis())); abierta = null } }) { Text("Guardar", color = Kls.Azul) } },
+            confirmButton = { TextButton(onClick = { scope.launch { c.repo.estrategias.upsert(e.copy(titulo = titulo, descripcion = desc, medir = medir, resultado = res, actualizada = com.klsbeauty.app.Reloj.ms())); abierta = null } }) { Text("Guardar", color = Kls.Azul) } },
             dismissButton = { TextButton(onClick = { scope.launch { mover(e, EstrategiaEntity.DESCARTADA, res.ifBlank { "Descartada" }); abierta = null } }) { Text("Descartar", color = Kls.NoTexto) } })
     }
 

@@ -120,3 +120,47 @@ fn descarga_continua_donde_quedo() {
     assert!(pedidos.iter().filter(|x| x.starts_with("/modelo")).all(|x| x.ends_with(" -") || x.split(' ').nth(1).unwrap().parse::<u64>().unwrap() > 0));
     let _ = std::fs::remove_file(&destino);
 }
+
+#[test]
+fn paquete_ida_y_vuelta() {
+    // Todo en una carpeta temporal: la estación usa %LOCALAPPDATA%\KalesaIA.
+    let base = std::env::temp_dir().join(format!("kalesa_paquete_{}", std::process::id()));
+    unsafe { std::env::set_var("LOCALAPPDATA", &base); }
+    let dir = crate::config::carpeta_modelos().join("unsloth__Qwen3.8-27B-GGUF");
+    std::fs::create_dir_all(&dir).unwrap();
+    let a = dir.join("m-00001-of-00002.gguf");
+    let b = dir.join("m-00002-of-00002.gguf");
+    std::fs::write(&a, vec![7u8; 3_000_000]).unwrap();
+    std::fs::write(&b, vec![9u8; 1_234_567]).unwrap();
+    let mut cfg = crate::config::Config::default();
+    cfg.modelo = "equilibrado".into();
+    cfg.archivo_modelo = Some(a.display().to_string());
+    cfg.n_cpu_moe = Some(12);
+    let salida = base.join("usb"); std::fs::create_dir_all(&salida).unwrap();
+    let p: crate::descargas::Compartido = Default::default();
+    let zip = crate::paquete::exportar(&cfg, &salida, &p).unwrap();
+    assert!(zip.file_name().unwrap().to_string_lossy() == "Kalesa-modelo-equilibrado.zip");
+    let f = crate::paquete::leer_ficha(&zip).unwrap();
+    assert_eq!(f.primera, "m-00001-of-00002.gguf");
+    assert_eq!(f.nombre, "Equilibrado · Qwen 3.8 27B");
+
+    // "Otra PC": sin modelos y con otra configuración.
+    std::fs::remove_dir_all(crate::config::carpeta_modelos()).unwrap();
+    let mut otra = crate::config::Config::default();
+    let f2 = crate::paquete::importar(&zip, &mut otra, &p).unwrap();
+    assert_eq!(f2, f);
+    assert_eq!(otra.modelo, "equilibrado");
+    assert_eq!(otra.n_cpu_moe, None);
+    let nueva = std::path::PathBuf::from(otra.archivo_modelo.unwrap());
+    assert_eq!(std::fs::read(&nueva).unwrap().len(), 3_000_000);
+    assert_eq!(crate::descargas::tamano_modelo(&nueva), 3_000_000 + 1_234_567);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn capas_densas_en_gpu() {
+    let gib = 1u64 << 30;
+    assert_eq!(crate::servidor::estimar_capas_gpu(12 * gib, 16 * gib, 64), None);
+    let n = crate::servidor::estimar_capas_gpu(12 * gib, 8 * gib, 64).unwrap();
+    assert!(n > 20 && n < 40, "{n}");
+}

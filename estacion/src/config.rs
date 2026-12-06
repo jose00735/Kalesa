@@ -17,7 +17,15 @@ pub struct Config {
     pub token: String,           // secreto que recibe el teléfono
     pub inicio_automatico: bool,
     pub tps_medido: Option<f64>,
+    /// «Ultimate anti crappy internet»: el modelo lo baja una instancia gratis de AWS y la estación trae pedazos de 1 GB.
+    #[serde(default)] pub anti_crappy: bool,
+    #[serde(default)] pub aws_llave: String,
+    /// Clave secreta de AWS cifrada con DPAPI (solo este usuario de Windows la puede abrir).
+    #[serde(default)] pub aws_secreto: String,
+    #[serde(default = "region_aws")] pub aws_region: String,
 }
+
+fn region_aws() -> String { "us-east-1".into() }
 
 impl Default for Config {
     fn default() -> Self {
@@ -32,6 +40,10 @@ impl Default for Config {
             token: nuevo_token(),
             inicio_automatico: true,
             tps_medido: None,
+            anti_crappy: false,
+            aws_llave: String::new(),
+            aws_secreto: String::new(),
+            aws_region: region_aws(),
         }
     }
 }
@@ -71,4 +83,43 @@ impl Config {
             let _ = std::fs::write(carpeta().join("config.json"), s);
         }
     }
+}
+
+/// Cifra con DPAPI de Windows (atado al usuario actual) y devuelve base64.
+pub fn cifrar(texto: &str) -> String {
+    use base64::Engine;
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::Security::Cryptography::{CryptProtectData, CRYPT_INTEGER_BLOB};
+        let mut datos = texto.as_bytes().to_vec();
+        let entrada = CRYPT_INTEGER_BLOB { cbData: datos.len() as u32, pbData: datos.as_mut_ptr() };
+        let mut salida = CRYPT_INTEGER_BLOB::default();
+        if CryptProtectData(&entrada, windows::core::PCWSTR::null(), None, None, None, 0, &mut salida).is_ok() {
+            let v = std::slice::from_raw_parts(salida.pbData, salida.cbData as usize).to_vec();
+            let _ = windows::Win32::Foundation::LocalFree(windows::Win32::Foundation::HLOCAL(salida.pbData as _));
+            return format!("dpapi:{}", base64::engine::general_purpose::STANDARD.encode(v));
+        }
+    }
+    format!("b64:{}", base64::engine::general_purpose::STANDARD.encode(texto))
+}
+
+pub fn descifrar(guardado: &str) -> String {
+    use base64::Engine;
+    let b64 = |s: &str| base64::engine::general_purpose::STANDARD.decode(s).unwrap_or_default();
+    if let Some(s) = guardado.strip_prefix("b64:") { return String::from_utf8(b64(s)).unwrap_or_default(); }
+    #[cfg(windows)]
+    if let Some(s) = guardado.strip_prefix("dpapi:") {
+        unsafe {
+            use windows::Win32::Security::Cryptography::{CryptUnprotectData, CRYPT_INTEGER_BLOB};
+            let mut datos = b64(s);
+            let entrada = CRYPT_INTEGER_BLOB { cbData: datos.len() as u32, pbData: datos.as_mut_ptr() };
+            let mut salida = CRYPT_INTEGER_BLOB::default();
+            if CryptUnprotectData(&entrada, None, None, None, None, 0, &mut salida).is_ok() {
+                let v = std::slice::from_raw_parts(salida.pbData, salida.cbData as usize).to_vec();
+                let _ = windows::Win32::Foundation::LocalFree(windows::Win32::Foundation::HLOCAL(salida.pbData as _));
+                return String::from_utf8(v).unwrap_or_default();
+            }
+        }
+    }
+    String::new()
 }

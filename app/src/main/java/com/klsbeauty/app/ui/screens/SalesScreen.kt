@@ -32,7 +32,7 @@ fun SalesScreen(c: AppContainer) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val b = rememberBiz(c)
-    var ym by remember { mutableStateOf(YearMonth.now()) }
+    var ym by remember { mutableStateOf(java.time.YearMonth.from(com.klsbeauty.app.Reloj.hoy())) }
     var nueva by remember { mutableStateOf(false) }
     var editando by remember { mutableStateOf<VisitEntity?>(null) }
     var borrar by remember { mutableStateOf<VisitEntity?>(null) }
@@ -95,7 +95,7 @@ fun SalesScreen(c: AppContainer) {
             FieldSpec("servicio", "Servicio", b.serviceMap[v?.serviceId]?.name ?: servicios.firstOrNull().orEmpty(), FieldType.SELECT, servicios),
             FieldSpec("precio", "Precio cobrado (vacío = precio de lista)", v?.price?.toString().orEmpty(), FieldType.MONEY),
             FieldSpec("propina", "Propina", (v?.tip ?: 0L).toString(), FieldType.MONEY),
-            FieldSpec("fecha", "Fecha", Fmt.day(v?.day ?: LocalDate.now().toEpochDay()), FieldType.DATE),
+            FieldSpec("fecha", "Fecha", Fmt.day(v?.day ?: com.klsbeauty.app.Reloj.hoy().toEpochDay()), FieldType.DATE),
             FieldSpec("calif", "Calificación de la clienta (1 a 5)", (v?.rating ?: 5).toString(), FieldType.INT),
             FieldSpec("staff", "Atendió", b.staff.firstOrNull { it.id == v?.staffId }?.name ?: YO, FieldType.SELECT, listOf(YO) + b.staff.filter { it.active }.map { it.name }),
             FieldSpec("notas", "Notas (diseño, extras, gustos nuevos)", v?.notes.orEmpty(), FieldType.MULTILINE),

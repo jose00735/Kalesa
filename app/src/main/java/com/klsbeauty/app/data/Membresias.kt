@@ -64,12 +64,12 @@ object Membresias {
         return MargenPlan(lista, mat, variables, gan, nivel, texto)
     }
 
-    fun estado(m: MembresiaEntity, planes: Map<Long, PlanEntity>, items: List<PlanItemEntity>, visitas: List<VisitEntity>, hoy: Long = LocalDate.now().toEpochDay()): EstadoMembresia {
+    fun estado(m: MembresiaEntity, planes: Map<Long, PlanEntity>, items: List<PlanItemEntity>, visitas: List<VisitEntity>, hoy: Long = com.klsbeauty.app.Reloj.hoy().toEpochDay()): EstadoMembresia {
         val usos = visitas.filter { it.membresiaId == m.id && it.day in m.periodoInicio..m.vence }.groupingBy { it.serviceId }.eachCount()
         return EstadoMembresia(m, planes[m.planId], items.filter { it.planId == m.planId }, usos, hoy)
     }
 
-    suspend fun estados(repo: Repository, hoy: Long = LocalDate.now().toEpochDay()): List<EstadoMembresia> {
+    suspend fun estados(repo: Repository, hoy: Long = com.klsbeauty.app.Reloj.hoy().toEpochDay()): List<EstadoMembresia> {
         val planes = repo.planes.list().associateBy { it.id }
         val items = repo.planes.listItems()
         val visitas = repo.visits.list().filter { it.membresiaId != null }
@@ -94,12 +94,12 @@ object Membresias {
         val lote = repo.nuevoLote()
         val vence = desde + plan.vigenciaDias - 1
         val id = repo.guardar(Tablas.membresias, MembresiaEntity(clientId = clientId, planId = plan.id, inicio = desde, periodoInicio = desde, vence = vence, notas = nota), lote = lote)
-        repo.guardar(Tablas.pagosMembresia, MembresiaPagoEntity(membresiaId = id, day = LocalDate.now().toEpochDay(), monto = monto, desde = desde, hasta = vence, nota = "Inscripción"), lote = lote)
+        repo.guardar(Tablas.pagosMembresia, MembresiaPagoEntity(membresiaId = id, day = com.klsbeauty.app.Reloj.hoy().toEpochDay(), monto = monto, desde = desde, hasta = vence, nota = "Inscripción"), lote = lote)
         return id
     }
 
     /** Cobra el siguiente periodo. Si se renueva tarde, el nuevo periodo empieza hoy. */
-    suspend fun renovar(repo: Repository, m: MembresiaEntity, plan: PlanEntity, monto: Long, hoy: Long = LocalDate.now().toEpochDay()) {
+    suspend fun renovar(repo: Repository, m: MembresiaEntity, plan: PlanEntity, monto: Long, hoy: Long = com.klsbeauty.app.Reloj.hoy().toEpochDay()) {
         val lote = repo.nuevoLote()
         val desde = if (hoy > m.vence) hoy else m.vence + 1
         val hasta = desde + plan.vigenciaDias - 1
@@ -122,14 +122,14 @@ object Membresias {
 
     /** Resumen para el gerente: planes, inscritas, ingreso fijo, uso y renovaciones. Sin datos personales más allá del primer nombre. */
     suspend fun resumen(repo: Repository): JsonObject {
-        val hoy = LocalDate.now().toEpochDay()
+        val hoy = com.klsbeauty.app.Reloj.hoy().toEpochDay()
         val sv = repo.services.list().associateBy { it.id }
         val s = repo.settings.current()
         val planes = repo.planes.list()
         val items = repo.planes.listItems()
         val est = estados(repo, hoy)
         val clientas = repo.clients.list().associateBy { it.id }
-        val mesIni = LocalDate.now().withDayOfMonth(1).toEpochDay()
+        val mesIni = com.klsbeauty.app.Reloj.hoy().withDayOfMonth(1).toEpochDay()
         val cobrado = repo.membresias.listPagos().filter { it.day >= mesIni }.sumOf { it.monto }
         return JsonObject().apply {
             add("planes", JsonArray().apply {

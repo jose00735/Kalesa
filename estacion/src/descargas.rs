@@ -21,6 +21,13 @@ pub const CATALOGO: &[Modelo] = &[
         cuantizaciones: &["UD-Q4_K_M", "Q4_K_M", "UD-Q4_K_XL"],
     },
     Modelo {
+        id: "equilibrado",
+        nombre: "Equilibrado · Qwen 3.8 27B",
+        detalle: "El punto medio: bastante más listo que el Ligero y cabe entero en una GPU de 16 GB, sin ocupar la RAM (≈ 12 GB).",
+        repo: "unsloth/Qwen3.8-27B-GGUF",
+        cuantizaciones: &["UD-Q3_K_XL", "Q3_K_M"],
+    },
+    Modelo {
         id: "ligero",
         nombre: "Ligero · Qwen 3.5 9B",
         detalle: "Cabe entero en la GPU y deja la PC libre. Bueno para avisos y textos cortos (≈ 6 GB).",
@@ -34,6 +41,19 @@ pub struct Progreso {
     pub etiqueta: String,
     pub hecho: u64,
     pub total: u64,
+    /// Detalle paso a paso (modo «Ultimate anti crappy internet»), con hora.
+    pub lineas: Vec<String>,
+    /// Instancia de AWS en uso, si la hay.
+    pub nube: Option<String>,
+}
+
+/// Agrega una línea al detalle (y al archivo anti-crappy.log para revisar después).
+pub fn contar(p: &Compartido, linea: impl Into<String>) {
+    let l = format!("{} {}", crate::hw::hora_local(), linea.into());
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(crate::config::carpeta().join("anti-crappy.log")) {
+        let _ = writeln!(f, "{l}");
+    }
+    poner(p, |g| { g.lineas.push(l); if g.lineas.len() > 300 { g.lineas.drain(..100); } });
 }
 
 pub type Compartido = Arc<Mutex<Progreso>>;
@@ -67,7 +87,7 @@ fn agente() -> ureq::Agent {
         .build()
 }
 
-fn poner(p: &Compartido, f: impl FnOnce(&mut Progreso)) { if let Ok(mut g) = p.lock() { f(&mut g) } }
+pub fn poner(p: &Compartido, f: impl FnOnce(&mut Progreso)) { if let Ok(mut g) = p.lock() { f(&mut g) } }
 
 /// Pide `url` con el encabezado Range siguiendo las redirecciones a mano, para que el Range llegue
 /// hasta el servidor final (Hugging Face y GitHub redirigen a su CDN). Devuelve la respuesta final.
@@ -211,19 +231,25 @@ pub fn buscar_server(d: &Path) -> Option<PathBuf> {
 
 /// Elige el archivo .gguf (o sus partes) según las cuantizaciones preferidas.
 pub fn archivos_del_modelo(repo: &str, cuants: &[&str]) -> Result<Vec<(String, u64)>, String> {
+    Ok(archivos_con_firma(repo, cuants)?.into_iter().map(|(n, t, _)| (n, t)).collect())
+}
+
+/// Como [archivos_del_modelo], con el SHA-256 que publica Hugging Face (para verificar al final).
+pub fn archivos_con_firma(repo: &str, cuants: &[&str]) -> Result<Vec<(String, u64, Option<String>)>, String> {
     let info: serde_json::Value = con_reintentos(&Default::default(), "Consultando Hugging Face", || {
         agente().get(&format!("https://huggingface.co/api/models/{repo}?blobs=true"))
             .call().map_err(|e| e.to_string())?.into_json::<serde_json::Value>().map_err(|e| e.to_string())
     })?;
-    let sib: Vec<(String, u64)> = info["siblings"].as_array().ok_or("Repositorio no encontrado")?
+    let sib: Vec<(String, u64, Option<String>)> = info["siblings"].as_array().ok_or("Repositorio no encontrado")?
         .iter().filter_map(|s| {
             let n = s["rfilename"].as_str()?.to_string();
             let t = s["size"].as_u64().or_else(|| s["lfs"]["size"].as_u64()).unwrap_or(0);
-            (n.ends_with(".gguf") && !n.to_lowercase().contains("mmproj")).then_some((n, t))
+            let sha = s["lfs"]["sha256"].as_str().map(str::to_string);
+            (n.ends_with(".gguf") && !n.to_lowercase().contains("mmproj")).then_some((n, t, sha))
         }).collect();
     for q in cuants {
         let qq = format!("{q}.gguf"); let qp = format!("{q}-0000");
-        let mut v: Vec<_> = sib.iter().filter(|(n, _)| {
+        let mut v: Vec<_> = sib.iter().filter(|(n, _, _)| {
             let base = n.rsplit('/').next().unwrap_or(n);
             base.ends_with(&qq) || base.contains(&qp) || (n.contains(&format!("{q}/")) && base.contains(q))
         }).cloned().collect();
@@ -232,11 +258,13 @@ pub fn archivos_del_modelo(repo: &str, cuants: &[&str]) -> Result<Vec<(String, u
     Err(format!("No hay archivo {} en {repo}", cuants.join(" / ")))
 }
 
+pub fn carpeta_del_repo(repo: &str) -> PathBuf { carpeta_modelos().join(repo.replace('/', "__")) }
+
 /// Descarga todas las partes y devuelve la ruta de la primera (la que se le pasa a llama-server).
 pub fn bajar_modelo(repo: &str, cuants: &[&str], p: &Compartido) -> Result<PathBuf, String> {
     poner(p, |g| g.etiqueta = "Buscando el modelo en Hugging Face…".into());
     let archivos = archivos_del_modelo(repo, cuants)?;
-    let dir = carpeta_modelos().join(repo.replace('/', "__"));
+    let dir = carpeta_del_repo(repo);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let total = archivos.len();
     let mut primera = None;
@@ -250,18 +278,26 @@ pub fn bajar_modelo(repo: &str, cuants: &[&str], p: &Compartido) -> Result<PathB
     primera.ok_or_else(|| "Sin archivos".into())
 }
 
-/// Tamaño total de un modelo en disco (todas sus partes).
-pub fn tamano_modelo(primera: &Path) -> u64 {
+/// Todas las partes de un modelo a partir de la primera (un solo archivo o «-00001-of-0000N»).
+pub fn partes_modelo(primera: &Path) -> Vec<PathBuf> {
     let base = primera.file_name().and_then(|n| n.to_str()).unwrap_or("");
     match base.find("-00001-of-") {
         Some(i) => {
             let prefijo = &base[..i];
-            std::fs::read_dir(primera.parent().unwrap_or(Path::new("."))).map(|rd| rd.flatten()
-                .filter(|e| e.file_name().to_string_lossy().starts_with(prefijo))
-                .filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum()).unwrap_or(0)
+            let mut v: Vec<PathBuf> = std::fs::read_dir(primera.parent().unwrap_or(Path::new("."))).map(|rd| rd.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.file_name().map(|n| n.to_string_lossy().starts_with(prefijo) && n.to_string_lossy().ends_with(".gguf")).unwrap_or(false))
+                .collect()).unwrap_or_default();
+            v.sort();
+            v
         }
-        None => std::fs::metadata(primera).map(|m| m.len()).unwrap_or(0),
+        None => vec![primera.to_path_buf()],
     }
+}
+
+/// Tamaño total de un modelo en disco (todas sus partes).
+pub fn tamano_modelo(primera: &Path) -> u64 {
+    partes_modelo(primera).iter().filter_map(|p| std::fs::metadata(p).ok()).map(|m| m.len()).sum()
 }
 
 /// Lee de la cabecera GGUF la arquitectura, el número de capas y si es MoE.

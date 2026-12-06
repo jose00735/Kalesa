@@ -55,7 +55,7 @@ class Repository(val db: KlsDatabase, val settings: SettingsStore) {
 
     private suspend fun <T : Any> registrar(
         tabla: Tabla<T>, entityId: Long, accion: String, antes: T?, despues: T?,
-        motivo: Motivo, lote: String, ahora: Long = System.currentTimeMillis()
+        motivo: Motivo, lote: String, ahora: Long = com.klsbeauty.app.Reloj.ms()
     ): Long = changes.insert(
         ChangeEntity(
             at = ahora, tabla = tabla.clave, entityId = entityId, accion = accion,
@@ -89,12 +89,12 @@ class Repository(val db: KlsDatabase, val settings: SettingsStore) {
     }
 
     /** Suma o resta existencias; los ajustes seguidos del mismo producto se agrupan en un solo renglón. */
-    suspend fun ajustarStock(p: ProductEntity, delta: Double, ahora: Long = System.currentTimeMillis()) {
+    suspend fun ajustarStock(p: ProductEntity, delta: Double, ahora: Long = com.klsbeauty.app.Reloj.ms()) {
         db.withTransaction {
             val cur = products.get(p.id) ?: return@withTransaction
             val nuevo = cur.copy(
                 stock = maxOf(cur.stock + delta, 0.0),
-                purchaseDay = if (delta > 0) LocalDate.now().toEpochDay() else cur.purchaseDay
+                purchaseDay = if (delta > 0) com.klsbeauty.app.Reloj.hoy().toEpochDay() else cur.purchaseDay
             )
             if (nuevo == cur) return@withTransaction
             products.upsert(nuevo)
@@ -121,7 +121,7 @@ class Repository(val db: KlsDatabase, val settings: SettingsStore) {
         }
     }
 
-    fun sePuedeDeshacer(ch: ChangeEntity, ahora: Long = System.currentTimeMillis()): Boolean =
+    fun sePuedeDeshacer(ch: ChangeEntity, ahora: Long = com.klsbeauty.app.Reloj.ms()): Boolean =
         ch.deshechoPor == null && ahora - ch.at <= VENTANA_DESHACER_MS && Tablas.de(ch.tabla) != null
 
     suspend fun posterioresDe(ch: ChangeEntity): List<ChangeEntity> = changes.laterFor(ch.tabla, ch.entityId, ch.id)

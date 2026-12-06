@@ -33,7 +33,7 @@ data class Cuota(
     }
 }
 
-suspend fun calcularCuota(c: AppContainer, hoy: LocalDate = LocalDate.now()): Cuota {
+suspend fun calcularCuota(c: AppContainer, hoy: LocalDate = com.klsbeauty.app.Reloj.hoy()): Cuota {
     val repo = c.repo
     val s = repo.settings.current()
     val servicios = repo.services.list()
@@ -60,7 +60,7 @@ private fun dia(ms: Long) = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault
 /** Herramientas extra para pensar estrategia. */
 object Analisis {
     suspend fun ventasPorServicio(c: AppContainer, dias: Int): JsonArray {
-        val desde = LocalDate.now().minusDays(dias.toLong()).toEpochDay()
+        val desde = com.klsbeauty.app.Reloj.hoy().minusDays(dias.toLong()).toEpochDay()
         val sv = c.repo.services.list().associateBy { it.id }
         val s = c.repo.settings.current()
         return JsonArray().apply {
@@ -75,7 +75,7 @@ object Analisis {
     }
 
     suspend fun ventasPorDiaSemana(c: AppContainer, semanas: Int): JsonObject {
-        val desde = LocalDate.now().minusWeeks(semanas.toLong())
+        val desde = com.klsbeauty.app.Reloj.hoy().minusWeeks(semanas.toLong())
         val nombres = listOf("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
         val por = c.repo.visits.list().filter { LocalDate.ofEpochDay(it.day) >= desde }.groupBy { LocalDate.ofEpochDay(it.day).dayOfWeek.value - 1 }
         return JsonObject().apply { nombres.forEachIndexed { i, n -> addProperty(n, por[i]?.size ?: 0) }; addProperty("semanas", semanas) }
@@ -85,7 +85,7 @@ object Analisis {
     suspend fun huecosAgenda(c: AppContainer, dias: Int): JsonArray {
         val s = c.repo.settings.current()
         val z = ZoneId.systemDefault()
-        val hoy = LocalDate.now()
+        val hoy = com.klsbeauty.app.Reloj.hoy()
         val citas = c.repo.appointments.between(hoy.atStartOfDay(z).toInstant().toEpochMilli(), hoy.plusDays(dias.toLong()).atStartOfDay(z).toInstant().toEpochMilli())
             .filter { it.status != Estado.CANCELADA && it.status != Estado.NO_ASISTIO }
         return JsonArray().apply {
@@ -132,7 +132,7 @@ object Analisis {
 
     /** Compara los últimos [dias] con los [dias] anteriores, de todo o de un servicio. */
     suspend fun compararPeriodos(c: AppContainer, servicio: String?, dias: Int): JsonObject {
-        val hoy = LocalDate.now().toEpochDay()
+        val hoy = com.klsbeauty.app.Reloj.hoy().toEpochDay()
         val sv = servicio?.takeIf { it.isNotBlank() }?.let { n -> c.repo.services.list().firstOrNull { it.name.equals(n, true) || it.name.contains(n, true) } }
         val v = c.repo.visits.list().filter { sv == null || it.serviceId == sv.id }
         val ahora = v.filter { it.day > hoy - dias }; val antes = v.filter { it.day <= hoy - dias && it.day > hoy - 2 * dias }
@@ -158,7 +158,12 @@ val HERRAMIENTAS_GERENTE = listOf(
     Herramienta("resumen_mes", "Ventas, utilidad, meta, punto de equilibrio, margen y ocupación del mes actual.", esquema()),
     Herramienta("ventas_por_servicio", "Qué servicios se venden más y cuánto dejan por hora en los últimos días.", esquema("dias" to "Días hacia atrás, por ejemplo 30")),
     Herramienta("ventas_por_dia_semana", "Servicios por día de la semana en las últimas semanas (para ver días flojos).", esquema("semanas" to "Semanas hacia atrás, por ejemplo 8")),
-    Herramienta("huecos_agenda", "Horas libres por día en la agenda de los próximos días.", esquema("dias" to "Cuántos días adelante, por ejemplo 7")),
+    Herramienta("huecos_agenda", "Horas libres concretas (bloques de 1 hora, de 9:00 a 19:00) por día en la agenda de los próximos días. Úsala cuando pregunten qué horas hay libres.", esquema("dias" to "Cuántos días adelante, por ejemplo 7")),
+    Herramienta("buscar_clienta", "Busca una clienta por nombre (o id): visitas, gastado, última visita, días sin venir, cada cuánto suele volver, servicio favorito y próxima cita.",
+        esquema("nombre" to "Nombre o parte del nombre, o el id")),
+    Herramienta("agendar_cita", "Agenda una cita en la agenda. Revisa que el hueco esté libre; si choca, devuelve horas libres para que le preguntes a la dueña. Úsala solo cuando la dueña lo pida o lo apruebe.",
+        esquema("clienta" to "Nombre completo o id de la clienta", "servicio" to "Nombre del servicio", "fecha" to "AAAA-MM-DD", "hora" to "HH:mm en 24 horas",
+            "notas" to "Notas opcionales", requeridos = listOf("clienta", "servicio", "fecha", "hora"))),
     Herramienta("clientas_top", "Las clientas que más han gastado (primer nombre).", esquema("n" to "Cuántas, por ejemplo 10")),
     Herramienta("clientas_en_riesgo", "Clientas que no han vuelto a tiempo (primer nombre).", esquema()),
     Herramienta("retencion", "GRR, NRR, churn y cuántas clientas activas, en riesgo y perdidas hay.", esquema()),
@@ -208,13 +213,20 @@ private fun numero(l: Llamada, k: String, def: Int) = l.args.get(k)?.asString?.f
 
 /** Cuántos pedidos más puede crear hoy según la intensidad. */
 suspend fun cupoHoy(c: AppContainer, cfg: IaConfig): Int {
-    val desde = LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    val desde = com.klsbeauty.app.Reloj.hoy().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
     return (cfg.intensidad.maxDia - c.repo.solicitudes.creadasDesde(desde)).coerceAtLeast(0)
 }
 
 private fun area(l: Llamada) = l.args.get("area")?.asString?.uppercase()?.let { a -> Area.entries.firstOrNull { it.name == a } } ?: Area.GENERAL
 
 suspend fun ejecutarHerramienta(c: AppContainer, l: Llamada): String {
+    if (!com.klsbeauty.app.Sonda.activa) return ejecutarHerramientaSola(c, l)
+    val r = runCatching { ejecutarHerramientaSola(c, l) }
+    com.klsbeauty.app.Sonda.avisar("herramienta", "${l.nombre} ${l.args} → ${r.getOrElse { "ERROR " + it.message }.take(600)}")
+    return r.getOrThrow()
+}
+
+private suspend fun ejecutarHerramientaSola(c: AppContainer, l: Llamada): String {
     val cfg = c.ia.actual()
     val d = Datos(c)
     return when (l.nombre) {
@@ -229,7 +241,10 @@ suspend fun ejecutarHerramienta(c: AppContainer, l: Llamada): String {
         "resumen_mes" -> d.resumenMes().toString()
         "ventas_por_servicio" -> Analisis.ventasPorServicio(c, numero(l, "dias", 30)).toString()
         "ventas_por_dia_semana" -> Analisis.ventasPorDiaSemana(c, numero(l, "semanas", 8)).toString()
-        "huecos_agenda" -> Analisis.huecosAgenda(c, numero(l, "dias", 7)).toString()
+        "huecos_agenda" -> Agenda.huecos(c, numero(l, "dias", 7)).toString()
+        "buscar_clienta" -> Agenda.buscarClienta(c, l.args.get("nombre")?.asString.orEmpty())
+        "agendar_cita" -> Agenda.agendar(c, l.args.get("clienta")?.asString.orEmpty(), l.args.get("servicio")?.asString.orEmpty(),
+            l.args.get("fecha")?.asString.orEmpty(), l.args.get("hora")?.asString.orEmpty(), l.args.get("notas")?.asString.orEmpty())
         "clientas_top" -> Analisis.clientasTop(c, numero(l, "n", 10)).toString()
         "clientas_en_riesgo" -> d.clientasEnRiesgo().toString()
         "retencion" -> Analisis.retencion(c).toString()
@@ -274,7 +289,7 @@ suspend fun ejecutarHerramienta(c: AppContainer, l: Llamada): String {
                     if (pendientes.any { it.titulo.equals(titulo, true) }) return "Ya hay un pedido pendiente igual"
                     val horas = l.args.get("vence_horas")?.asString?.toDoubleOrNull()
                     val id = c.repo.solicitudes.upsert(SolicitudEntity(tipo = tipo, titulo = titulo, detalle = l.args.get("detalle")?.asString?.take(600).orEmpty(), origen = "IA",
-                        area = a.name, prioridad = prioridad, vence = horas?.let { System.currentTimeMillis() + (it * 3_600_000).toLong() }))
+                        area = a.name, prioridad = prioridad, vence = horas?.let { com.klsbeauty.app.Reloj.ms() + (it * 3_600_000).toLong() }))
                     "Pedido #$id creado"
                 }
             }
@@ -310,7 +325,7 @@ suspend fun ejecutarHerramienta(c: AppContainer, l: Llamada): String {
             val e = c.repo.estrategias.get(id) ?: return "No existe la estrategia #$id"
             val col = l.args.get("columna")?.asString?.uppercase()?.takeIf { it in setOf("IDEA", "EN_CURSO", "HECHA", "DESCARTADA") } ?: return "Columna no válida"
             val res = l.args.get("resultado")?.asString.orEmpty()
-            val ahora = System.currentTimeMillis()
+            val ahora = com.klsbeauty.app.Reloj.ms()
             c.repo.estrategias.upsert(e.copy(columna = col, actualizada = ahora, resultado = if (res.isNotBlank()) res else e.resultado,
                 inicio = if (col == "EN_CURSO" && e.inicio == null) ahora else e.inicio, fin = if (col == "HECHA") ahora else e.fin))
             c.repo.notas.upsert(NotaGerente(tipo = if (col == "HECHA") "RESULTADO" else "DECISION", area = e.area, texto = "Estrategia «${e.titulo}» → ${com.klsbeauty.app.data.db.EstrategiaEntity.nombre(col)}" + if (res.isNotBlank()) ": $res" else ""))
@@ -411,6 +426,7 @@ suspend fun sistemaGerente(c: AppContainer, cfg: IaConfig): String {
     val fechas = Calendario.proximas(dias = 45).joinToString("; ") { "${it.nombre} (campaña desde ${it.desde})" }.ifBlank { "ninguna en 45 días" }
     return """
 Eres el gerente general de ${s.businessName} (${s.city}), un salón de uñas, color y belleza integral. Tienes años de experiencia sacando adelante salones de barrio en Colombia.
+Hoy es ${com.klsbeauty.app.Reloj.hoy().let { "${it.dayOfWeek.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale("es"))} $it" }} y son las ${com.klsbeauty.app.Reloj.hora().withSecond(0).withNano(0)}. Para agendar convierte «mañana», «el viernes», «a las 3» en fecha AAAA-MM-DD y hora de 24 horas; si no es claro, pregunta.
 Tu trabajo es hacer crecer el negocio con lo que muestran los datos. Manejas los departamentos que la dueña tiene encendidos: ${cfg.areas.filter { it != Area.GENERAL }.joinToString(", ") { it.titulo }}.
 La administradora ejecuta tus órdenes y te reporta. Tú consultas, decides, asignas y haces seguimiento.
 
@@ -467,6 +483,6 @@ Termina con un mensaje de 3 líneas para la dueña que incluya cuántos servicio
 /** Punto único de conversación con el gerente, para la app y para canales futuros (WhatsApp). */
 suspend fun atenderMensaje(ctx: android.content.Context, c: AppContainer, historial: List<Msg>): Pair<String, List<Msg>> {
     val cfg = c.ia.actual()
-    val motor = motorUtil(cfg, cfg.gerente, c.ia) ?: throw IaError("No hay ningún motor de IA listo. Conecta tu PC, Alibaba Cloud o Claude en Ajustes → Inteligencia artificial.")
+    val motor = motorUtil(cfg, cfg.gerente, c.ia) ?: throw IaError("No hay ningún motor de IA listo. Conecta tu PC, un servicio gratis (Gemini, Groq u OpenRouter) o Claude en Ajustes → Inteligencia artificial.")
     return conversar(proveedor(ctx, cfg, motor), sistemaGerente(c, cfg), historial.takeLast(20), HERRAMIENTAS_GERENTE, { l -> ejecutarHerramienta(c, l) })
 }

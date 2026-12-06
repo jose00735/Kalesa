@@ -61,13 +61,13 @@ object Calendario {
     }
 
     /** Fechas cuya campaña empieza o está activa en los próximos [dias]. */
-    fun proximas(hoy: LocalDate = LocalDate.now(), dias: Int = 60): List<FechaComercial> =
+    fun proximas(hoy: LocalDate = com.klsbeauty.app.Reloj.hoy(), dias: Int = 60): List<FechaComercial> =
         (delAnio(hoy.year) + delAnio(hoy.year + 1))
             .filter { it.hasta >= hoy && it.desde <= hoy.plusDays(dias.toLong()) }
             .sortedBy { it.desde }
 
     /** Quincena: muchos reciben el pago el 15 y el 30; las clientas agendan uno o dos días después. */
-    fun esQuincena(d: LocalDate = LocalDate.now()) = d.dayOfMonth in 15..17 || d.dayOfMonth >= 30 || d.dayOfMonth <= 2
+    fun esQuincena(d: LocalDate = com.klsbeauty.app.Reloj.hoy()) = d.dayOfMonth in 15..17 || d.dayOfMonth >= 30 || d.dayOfMonth <= 2
 }
 
 /** Estrategias probadas para salones de belleza: el gerente las consulta y las propone cuando aplican. */

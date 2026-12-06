@@ -122,10 +122,10 @@ fun toast(ctx: Context, msg: String) = Toast.makeText(ctx, msg, Toast.LENGTH_SHO
 fun firstName(name: String): String = name.trim().split(" ").firstOrNull() ?: name
 
 /** "Hoy · 10:58 a. m." y, si falta poco, "en 44 min". */
-fun relativeLabel(ms: Long, ahora: Long = System.currentTimeMillis()): Pair<String, String> {
+fun relativeLabel(ms: Long, ahora: Long = com.klsbeauty.app.Reloj.ms()): Pair<String, String> {
     val dt = LocalDateTime.ofInstant(Instant.ofEpochMilli(ms), zone())
     val dia = dt.toLocalDate()
-    val hoy = LocalDate.now()
+    val hoy = com.klsbeauty.app.Reloj.hoy()
     val hora = dt.format(DateTimeFormatter.ofPattern("h:mm a", Locale("es", "CO"))).lowercase(Locale.ROOT)
     val cuando = when (dia) {
         hoy -> "Hoy"

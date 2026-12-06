@@ -15,8 +15,8 @@ android {
         applicationId = "com.klsbeauty.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "1.10"
+        versionCode = 17
+        versionName = "1.12.2"
     }
 
     // Llave de producción: vive FUERA del repo (keystore.properties en la raíz del proyecto o en ~/.kalesa/).

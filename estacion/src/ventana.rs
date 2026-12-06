@@ -5,6 +5,8 @@ use crate::estado::{Estado, Fase};
 use crate::hw::{self, gb};
 use crate::servidor::{self, Proceso};
 use cpui::{App, AppControl, Color, FontKind, FontSet, FontSpec, FontStack, IconName, Options, Theme, Ui, Waker, Window};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 const AZUL: u32 = 0x133551;
@@ -66,6 +68,22 @@ pub struct Estacion {
     arrancado: bool,
     aviso: Option<String>,
     cerrar_todo: bool,
+    // Llevar el modelo a otra PC
+    traslado: descargas::Compartido,
+    trasladando: Arc<AtomicBool>,
+    resultado: Arc<Mutex<Option<Result<String, String>>>>,
+    arrancar_luego: Arc<AtomicBool>,
+    paquetes: Option<Vec<(PathBuf, Result<crate::paquete::Ficha, String>)>>,
+    ruta_zip: String,
+    error_traslado: Option<String>,
+    // Ultimate anti crappy internet
+    anti: bool,
+    aws_llave: String,
+    aws_secreto: String,
+    aws_region: String,
+    probando: Arc<AtomicBool>,
+    prueba_aws: Arc<Mutex<Option<Result<String, String>>>>,
+    nota_aws: Option<Result<String, String>>,
 }
 
 impl Estacion {
@@ -83,6 +101,10 @@ impl Estacion {
             pagina: Pagina::Inicio, modelo_sel: cfg.modelo.clone(), repo: cfg.repo_personalizado.clone(),
             cuant: cfg.cuant_personalizada.clone(), contexto: cfg.contexto, autoinicio: cfg.inicio_automatico,
             arrancado: false, aviso: None, cerrar_todo: false,
+            traslado: Default::default(), trasladando: Arc::new(AtomicBool::new(false)), resultado: Arc::new(Mutex::new(None)),
+            arrancar_luego: Arc::new(AtomicBool::new(false)), paquetes: None, ruta_zip: String::new(), error_traslado: None,
+            anti: cfg.anti_crappy, aws_llave: cfg.aws_llave.clone(), aws_secreto: String::new(), aws_region: cfg.aws_region.clone(),
+            probando: Arc::new(AtomicBool::new(false)), prueba_aws: Arc::new(Mutex::new(None)), nota_aws: None,
         }
     }
 
@@ -114,7 +136,13 @@ impl Estacion {
                             None => (cfg.repo_personalizado.clone(), vec![cfg.cuant_personalizada.clone()]),
                         };
                         let c: Vec<&str> = cuants.iter().map(String::as_str).collect();
-                        descargas::bajar_modelo(&repo, &c, &prog)?
+                        if cfg.anti_crappy {
+                            let dir = descargas::carpeta_del_repo(&repo);
+                            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                            crate::nube::bajar_por_aws(&cfg, &repo, &c, &dir, &prog)?
+                        } else {
+                            descargas::bajar_modelo(&repo, &c, &prog)?
+                        }
                     }
                 };
                 Ok((exe, modelo))
@@ -163,6 +191,7 @@ impl App for Estacion {
             self.abierta = true;
             app.open_window(Window::named("principal"), opciones());
         }
+        if self.arrancar_luego.swap(false, Ordering::SeqCst) { self.preparar_y_arrancar(); }
         if self.cerrar_todo { servidor::detener(&self.proceso); app.quit(); }
     }
 
@@ -178,7 +207,7 @@ impl App for Estacion {
             let p = e.progreso.lock().map(|g| g.clone()).unwrap_or_default();
             (e.fase, p, e.error.clone(), e.config.clone(), e.equipo.clone(), e.peticiones, e.emparejados, e.log.len())
         };
-        if matches!(fase, Fase::Descargando | Fase::Iniciando) { ui.request_repaint_after(std::time::Duration::from_millis(400)); }
+        if matches!(fase, Fase::Descargando | Fase::Iniciando) || self.trasladando.load(Ordering::SeqCst) { ui.request_repaint_after(std::time::Duration::from_millis(400)); }
         let _ = log_n;
         ui.row().fill().children(|ui| {
             // Barra lateral
@@ -250,7 +279,16 @@ impl Estacion {
                     let f = if prog.total > 0 { prog.hecho as f64 / prog.total as f64 } else { 0.0 };
                     ui.progress(f).w_fill();
                     ui.text(format!("{} de {}", gb(prog.hecho), gb(prog.total))).text_sm().muted();
+                    if let Some(id) = &prog.nube {
+                        ui.row().gap(10).items_center().children(|ui| {
+                            ui.text(format!("Ultimate anti crappy internet · instancia {id} en AWS")).text_sm().font_semibold().text_color(Color::hex(AZUL));
+                            if ui.button("Cancelar y apagar la instancia").icon(IconName::Stop).outline().small().clicked() {
+                                crate::nube::CANCELAR.store(true, Ordering::SeqCst);
+                            }
+                        });
+                    }
                 });
+                self.detalle(ui, prog);
             }
             Fase::Iniciando => {
                 ui.card().children(|ui| {
@@ -261,6 +299,7 @@ impl Estacion {
             Fase::Error => {
                 ui.alert(error.unwrap_or_default()).title("Algo falló").danger();
                 if ui.button("Reintentar").icon(IconName::Refresh).primary().clicked() { self.preparar_y_arrancar(); }
+                self.detalle(ui, prog);
             }
             _ => {}
         }
@@ -370,6 +409,104 @@ impl Estacion {
             self.pagina = Pagina::Inicio;
             self.preparar_y_arrancar();
         }
+        self.anti_crappy(ui, cfg);
+        self.llevar_a_otra_pc(ui, cfg);
+    }
+
+    /// Exportar el modelo a un .zip y traerlo desde otra PC, sin volver a descargar 12–20 GB.
+    fn llevar_a_otra_pc(&mut self, ui: &mut Ui<'_>, cfg: &Config) {
+        let ocupado = self.trasladando.load(Ordering::SeqCst);
+        if let Some(r) = self.resultado.lock().unwrap().take() {
+            match r { Ok(m) => { self.aviso = Some(m); self.error_traslado = None; } Err(e) => self.error_traslado = Some(e) }
+        }
+        ui.card().gap(10).children(|ui| {
+            ui.heading("Llevar el modelo a otra PC");
+            ui.text("Exporta el modelo (y el motor) en un solo .zip, cópialo a una memoria USB o disco externo e impórtalo en la otra estación: no tiene que volver a descargar nada.").text_sm().muted();
+            if let Some(e) = &self.error_traslado { ui.alert(e.clone()).danger(); }
+            if ocupado {
+                let g = self.traslado.lock().map(|g| g.clone()).unwrap_or_default();
+                ui.text(&g.etiqueta).font_medium();
+                ui.progress(if g.total > 0 { g.hecho as f64 / g.total as f64 } else { 0.0 }).w_fill();
+                ui.text(format!("{} de {}", gb(g.hecho), gb(g.total))).text_sm().muted();
+                return;
+            }
+            let hay_modelo = cfg.archivo_modelo.as_ref().map(|p| std::path::Path::new(p).exists()).unwrap_or(false);
+            ui.row().gap(10).items_center().children(|ui| {
+                if hay_modelo {
+                    let tam = cfg.archivo_modelo.as_ref().map(|p| descargas::tamano_modelo(std::path::Path::new(p))).unwrap_or(0);
+                    if ui.button(format!("Exportar a un .zip ({})", gb(tam))).icon(IconName::Download).outline().clicked() { self.exportar(cfg.clone()); }
+                    ui.text(format!("Se guarda en {}", crate::paquete::carpeta_destino().display())).text_sm().muted();
+                } else {
+                    ui.text("Cuando el modelo termine de descargarse lo podrás exportar.").text_sm().muted();
+                }
+            });
+            ui.row().w_fill().h(1).bg(Color::hex(LINEA)).children(|_| {});
+            ui.row().gap(10).items_center().children(|ui| {
+                ui.text("Importar un paquete").font_semibold();
+                if ui.button("Buscar paquetes").icon(IconName::Search).outline().small().clicked() || self.paquetes.is_none() {
+                    self.paquetes = Some(crate::paquete::buscar_paquetes().into_iter().map(|p| { let f = crate::paquete::leer_ficha(&p); (p, f) }).collect());
+                }
+            });
+            let lista = self.paquetes.clone().unwrap_or_default();
+            if lista.is_empty() {
+                ui.text("No encontré archivos Kalesa-modelo-….zip en el Escritorio, Descargas, Documentos ni en memorias USB. Conecta la memoria y pulsa «Buscar paquetes», o escribe la ruta.").text_sm().muted();
+            }
+            for (ruta, ficha) in lista {
+                ui.row().w_fill().gap(10).items_center().justify_between().children(|ui| {
+                    ui.column().gap(0).children(|ui| {
+                        match &ficha { Ok(f) => { ui.text(&f.nombre).font_medium(); } Err(e) => { ui.text(e).text_sm().text_color(Color::hex(0x9E2F2A)); } }
+                        let tam = std::fs::metadata(&ruta).map(|m| m.len()).unwrap_or(0);
+                        ui.text(format!("{} · {}", ruta.display(), gb(tam))).text_sm().muted();
+                    });
+                    if ficha.is_ok() && ui.button("Importar").icon(IconName::Check).primary().small().clicked() { self.importar(ruta.clone()); }
+                });
+            }
+            ui.row().w_fill().gap(8).items_center().children(|ui| {
+                ui.text_input(&mut self.ruta_zip).placeholder("O pega la ruta, por ejemplo E:\\Kalesa-modelo-maximo.zip");
+                if !self.ruta_zip.trim().is_empty() && ui.button("Importar").outline().small().clicked() {
+                    let r = PathBuf::from(self.ruta_zip.trim().trim_matches('"'));
+                    match crate::paquete::leer_ficha(&r) { Ok(_) => self.importar(r), Err(e) => self.error_traslado = Some(e) }
+                }
+            });
+        });
+    }
+
+    fn exportar(&mut self, cfg: Config) {
+        let (p, ocupado, res, d) = (self.traslado.clone(), self.trasladando.clone(), self.resultado.clone(), self.despertador());
+        ocupado.store(true, Ordering::SeqCst);
+        std::thread::spawn(move || {
+            let r = crate::paquete::exportar(&cfg, &crate::paquete::carpeta_destino(), &p);
+            if let Ok(z) = &r {
+                #[cfg(windows)] { let _ = std::process::Command::new("explorer").arg(format!("/select,{}", z.display())).spawn(); }
+                let _ = z;
+            }
+            *res.lock().unwrap() = Some(r.map(|z| format!("Listo: {}", z.display())).map_err(|e| format!("No se pudo exportar: {e}")));
+            ocupado.store(false, Ordering::SeqCst);
+            d();
+        });
+    }
+
+    fn importar(&mut self, zip_: PathBuf) {
+        servidor::detener(&self.proceso);
+        let (p, ocupado, res, d, est, luego) = (self.traslado.clone(), self.trasladando.clone(), self.resultado.clone(), self.despertador(), self.est.clone(), self.arrancar_luego.clone());
+        { let mut e = est.lock().unwrap(); if e.fase == Fase::Corriendo || e.fase == Fase::Iniciando { e.fase = Fase::Detenido; } }
+        ocupado.store(true, Ordering::SeqCst);
+        std::thread::spawn(move || {
+            let mut cfg = est.lock().unwrap().config.clone();
+            let r = crate::paquete::importar(&zip_, &mut cfg, &p);
+            match &r {
+                Ok(f) => {
+                    let mut e = est.lock().unwrap();
+                    e.config = cfg;
+                    e.registro(format!("Modelo importado desde {}: {}", zip_.display(), f.nombre));
+                    luego.store(true, Ordering::SeqCst);
+                }
+                Err(err) => { est.lock().unwrap().registro(format!("ERROR al importar: {err}")); }
+            }
+            *res.lock().unwrap() = Some(r.map(|f| format!("{} importado; se está encendiendo", f.nombre)).map_err(|e| format!("No se pudo importar: {e}")));
+            ocupado.store(false, Ordering::SeqCst);
+            d();
+        });
     }
 
     fn pagina_equipo(&mut self, ui: &mut Ui<'_>, eq: &hw::Equipo, cfg: &Config) {
@@ -391,6 +528,71 @@ impl Estacion {
             if ui.switch(&mut self.autoinicio, "Encender la estación al iniciar Windows (sin abrir la ventana)").changed() {
                 let mut e = self.est.lock().unwrap(); e.config.inicio_automatico = self.autoinicio; e.config.guardar(); drop(e);
                 self.poner_autoinicio(self.autoinicio);
+            }
+        });
+    }
+
+    /// Detalle paso a paso de la descarga (sobre todo en el modo anti crappy internet).
+    fn detalle(&mut self, ui: &mut Ui<'_>, prog: &descargas::Progreso) {
+        if prog.lineas.is_empty() { return; }
+        ui.row().gap(8).items_center().children(|ui| {
+            ui.text("Detalle").font_semibold();
+            if ui.button("Copiar detalle").icon(IconName::Copy).outline().small().clicked() { ui.copy_text(prog.lineas.join("\n")); self.aviso = Some("Detalle copiado".into()); }
+        });
+        ui.column().w_fill().p(12).gap(1).rounded(8).bg(Color::hex(0x0B1F33)).children(|ui| {
+            for l in prog.lineas.iter().rev().take(22).rev() { ui.text(l).mono().text_sm().text_color(Color::hex(0xE3D0BF)); }
+        });
+    }
+
+    /// Ultimate anti crappy internet: interruptor, llave de AWS y prueba de la cuenta.
+    fn anti_crappy(&mut self, ui: &mut Ui<'_>, cfg: &Config) {
+        if let Some(r) = self.prueba_aws.lock().unwrap().take() { self.nota_aws = Some(r); }
+        let probando = self.probando.load(Ordering::SeqCst);
+        ui.card().gap(10).children(|ui| {
+            ui.heading("Ultimate anti crappy internet");
+            ui.text("Para internet que se cae a cada rato. Una instancia gratis de AWS baja el modelo con la conexión del centro de datos, lo parte en pedazos de 1 GB y la estación trae uno por uno: si se corta, solo se repite lo que falta de ese pedazo. Cada pedazo se verifica con SHA-256, y el modelo completo con el de Hugging Face. Al terminar la instancia se apaga y se borra sola (y a los 7 días pase lo que pase).").text_sm().muted();
+            if ui.switch(&mut self.anti, "Usar AWS para descargar el modelo").changed() {
+                let mut e = self.est.lock().unwrap(); e.config.anti_crappy = self.anti; e.config.guardar();
+                e.registro(format!("Ultimate anti crappy internet {}", if self.anti { "encendido" } else { "apagado" }));
+            }
+            if self.anti {
+                ui.text("Necesitas una cuenta de AWS con capa gratis. En la consola: IAM → Usuarios → crear usuario → permiso AmazonEC2FullAccess → Credenciales de seguridad → Crear clave de acceso. Pega aquí el ID y la clave secreta (se guarda cifrada para tu usuario de Windows).").text_sm().muted();
+                ui.text_input(&mut self.aws_llave).placeholder("ID de la clave de acceso (AKIA…)");
+                ui.text_input(&mut self.aws_secreto).password().placeholder(if cfg.aws_secreto.is_empty() { "Clave secreta" } else { "Clave secreta guardada (cifrada). Escribe otra para cambiarla" });
+                let regiones: Vec<(String, &str)> = crate::nube::REGIONES.iter().map(|(r, t)| (r.to_string(), *t)).collect();
+                ui.select(&mut self.aws_region, &regiones);
+                ui.text("Usa: 1 instancia de capa gratis (t3.micro o t2.micro), disco de 30 GB (el máximo gratis) y la transferencia de salida (100 GB al mes gratis). Si tu cuenta ya no tiene capa gratis en esa región, la estación no crea nada.").text_sm().muted();
+                ui.row().gap(8).children(|ui| {
+                    let cambio = self.aws_llave.trim() != cfg.aws_llave || !self.aws_secreto.is_empty() || self.aws_region != cfg.aws_region;
+                    if cambio && ui.button("Guardar").icon(IconName::Check).primary().small().clicked() {
+                        let mut e = self.est.lock().unwrap();
+                        e.config.aws_llave = self.aws_llave.trim().to_string();
+                        if !self.aws_secreto.is_empty() { e.config.aws_secreto = config::cifrar(self.aws_secreto.trim()); }
+                        e.config.aws_region = self.aws_region.clone();
+                        e.config.guardar();
+                        self.aws_secreto.clear();
+                        self.aviso = Some("Cuenta de AWS guardada".into());
+                    }
+                    if !probando && !cambio && ui.button("Probar la cuenta").icon(IconName::Refresh).outline().small().clicked() {
+                        let c = self.est.lock().unwrap().config.clone();
+                        let (fl, r, d) = (self.probando.clone(), self.prueba_aws.clone(), self.despertador());
+                        fl.store(true, Ordering::SeqCst); self.nota_aws = None;
+                        std::thread::spawn(move || { let x = crate::nube::probar(&c); *r.lock().unwrap() = Some(x); fl.store(false, Ordering::SeqCst); d(); });
+                    }
+                    if probando { ui.spinner(); ui.text("Consultando AWS…").text_sm(); }
+                });
+                match &self.nota_aws { Some(Ok(m)) => { ui.alert(m.clone()).success(); } Some(Err(m)) => { ui.alert(m.clone()).danger(); } None => {} }
+            }
+            if let Some(s) = crate::nube::sesion() {
+                let descargando = self.est.lock().unwrap().fase == Fase::Descargando;
+                ui.alert(format!("Hay una instancia de AWS de una descarga anterior: {} ({}, {}). Se retoma al pulsar Reintentar o Preparar.", s.instancia, s.region, s.repo)).warning();
+                if !descargando && ui.button("Apagar y borrar esa instancia").icon(IconName::Stop).outline().small().clicked() {
+                    let c = self.est.lock().unwrap().config.clone();
+                    let prog = self.est.lock().unwrap().progreso.clone();
+                    let d = self.despertador();
+                    std::thread::spawn(move || { if let Ok(a) = crate::nube::Aws::desde(&c) { crate::nube::apagar(&a, &prog); } d(); });
+                    self.aviso = Some("Apagando la instancia…".into());
+                }
             }
         });
     }

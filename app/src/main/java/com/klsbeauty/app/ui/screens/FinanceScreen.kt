@@ -28,7 +28,7 @@ private val CATS_GASTO = listOf("Compra de equipos", "Legal y trámites", "Capac
 fun FinanceScreen(c: AppContainer) {
     val scope = rememberCoroutineScope()
     val b = rememberBiz(c)
-    val ym = YearMonth.now()
+    val ym = java.time.YearMonth.from(com.klsbeauty.app.Reloj.hoy())
     val m = b.month(ym)
     val mc = b.mcPct(m)
     val fijos = Metrics.fixedTotal(b.fixed)
@@ -146,11 +146,11 @@ fun FinanceScreen(c: AppContainer) {
             FieldSpec("concepto", "Concepto", g?.concept.orEmpty(), required = true),
             FieldSpec("monto", "Valor", (g?.amount ?: 0L).toString(), FieldType.MONEY),
             FieldSpec("cat", "Categoría", g?.category ?: CATS_GASTO.last(), FieldType.SELECT, CATS_GASTO),
-            FieldSpec("fecha", "Fecha", Fmt.day(g?.day ?: LocalDate.now().toEpochDay()), FieldType.DATE)
+            FieldSpec("fecha", "Fecha", Fmt.day(g?.day ?: com.klsbeauty.app.Reloj.hoy().toEpochDay()), FieldType.DATE)
         ), { gastoForm = false; gastoEdit = null }) { v ->
             gG(g, (g ?: ExpenseEntity(day = 0, concept = "", amount = 0)).copy(
                 concept = v["concepto"].orEmpty().trim(), amount = Fmt.parseLong(v["monto"].orEmpty()),
-                category = v["cat"].orEmpty(), day = Fmt.parseDay(v["fecha"].orEmpty()) ?: LocalDate.now().toEpochDay()))
+                category = v["cat"].orEmpty(), day = Fmt.parseDay(v["fecha"].orEmpty()) ?: com.klsbeauty.app.Reloj.hoy().toEpochDay()))
         }
     }
     borrarF?.let { f -> BorrarDialog("este gasto fijo", { borrarF = null }) { mo -> scope.launch { c.repo.borrar(Tablas.gastosFijos, f, mo) } } }

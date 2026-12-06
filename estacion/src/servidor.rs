@@ -19,11 +19,19 @@ pub fn estimar_cpu_moe(tamano: u64, vram: u64, capas: u32) -> u32 {
     (((capas as f64) * sobra / 0.92).ceil() as u32 + 1).min(capas)
 }
 
-pub fn argumentos(modelo: &Path, cfg: &Config, nucleos: usize, moe: bool, n_cpu_moe: u32) -> Vec<String> {
+/// Modelos densos (sin expertos): cuántas capas caben en la VRAM; el resto lo atiende el procesador.
+pub fn estimar_capas_gpu(tamano: u64, vram: u64, capas: u32) -> Option<u32> {
+    let reserva: u64 = 2_700 << 20;
+    let presupuesto = vram.saturating_sub(reserva);
+    if tamano <= presupuesto || capas == 0 || vram == 0 { return None; }
+    Some(((capas as f64) * presupuesto as f64 / tamano as f64 * 0.95).floor() as u32)
+}
+
+pub fn argumentos(modelo: &Path, cfg: &Config, nucleos: usize, moe: bool, n_cpu_moe: u32, capas_gpu: Option<u32>) -> Vec<String> {
     let mut a: Vec<String> = vec![
         "-m".into(), modelo.display().to_string(),
         "--host".into(), "127.0.0.1".into(), "--port".into(), PUERTO_LLAMA.to_string(),
-        "-ngl".into(), "999".into(),
+        "-ngl".into(), capas_gpu.map(|n| n.to_string()).unwrap_or_else(|| "999".into()),
         "-c".into(), cfg.contexto.to_string(),
         "-np".into(), "2".into(),
         "-fa".into(), "on".into(),
@@ -69,15 +77,17 @@ pub fn iniciar(exe: PathBuf, modelo: PathBuf, est: Arc<Mutex<Estado>>, proc_: Pr
         let (arq, capas, moe) = leer_gguf(&modelo).unwrap_or_default();
         let tam = tamano_modelo(&modelo);
         let mut n = cfg.n_cpu_moe.unwrap_or_else(|| if moe { estimar_cpu_moe(tam, equipo.vram, capas) } else { 0 });
+        let mut ngl = if moe { None } else { estimar_capas_gpu(tam, equipo.vram, capas) };
         for intento in 1..=8 {
             {
                 let mut e = est.lock().unwrap();
                 e.fase = Fase::Iniciando;
-                e.registro(format!("Intento {intento}: {arq}, {capas} capas, MoE: {}, expertos en RAM: {n}", if moe { "sí" } else { "no" }));
+                e.registro(format!("Intento {intento}: {arq}, {capas} capas, MoE: {}, expertos en RAM: {n}, capas en GPU: {}", if moe { "sí" } else { "no" },
+                    ngl.map(|g| g.to_string()).unwrap_or_else(|| "todas".into())));
             }
             despertar();
             let mut c = Command::new(&exe);
-            c.args(argumentos(&modelo, &cfg, equipo.nucleos, moe, n))
+            c.args(argumentos(&modelo, &cfg, equipo.nucleos, moe, n, ngl))
                 .current_dir(exe.parent().unwrap_or(Path::new(".")))
                 .stdout(Stdio::piped()).stderr(Stdio::piped()).stdin(Stdio::null());
             sin_ventana(&mut c);
@@ -124,8 +134,14 @@ pub fn iniciar(exe: PathBuf, modelo: PathBuf, est: Arc<Mutex<Estado>>, proc_: Pr
                 est.lock().unwrap().registro(format!("Faltó memoria de video: pruebo con {n} capas de expertos en la RAM"));
                 continue;
             }
+            if !moe && falta && ngl.unwrap_or(capas) > 4 {
+                let g = ngl.unwrap_or(capas).saturating_sub(4);
+                ngl = Some(g);
+                est.lock().unwrap().registro(format!("Faltó memoria de video: pruebo con {g} capas en la GPU y el resto en el procesador"));
+                continue;
+            }
             est.lock().unwrap().falla(if falta {
-                "No cupo en la memoria. Prueba el modelo Ligero o reduce el contexto.".into()
+                "No cupo en la memoria. Prueba un modelo más pequeño o reduce el contexto.".into()
             } else {
                 "llama-server se cerró. Mira el registro en Avanzado.".into()
             });

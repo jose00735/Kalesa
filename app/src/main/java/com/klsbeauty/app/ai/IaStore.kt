@@ -38,7 +38,7 @@ enum class Area(val titulo: String) {
     OPERACION("Agenda y operación"), INVENTARIO("Inventario y compras"), EQUIPO("Equipo"), GENERAL("General")
 }
 
-enum class Motor(val titulo: String) { LOCAL("IA local (tu PC)"), CLAUDE("Claude (en la nube)"), NANO("Gemini Nano (en el teléfono)"), QWEN("Qwen · Alibaba Cloud") }
+enum class Motor(val titulo: String) { LOCAL("IA local (tu PC)"), CLAUDE("Claude (en la nube)"), NANO("Gemini Nano (en el teléfono)"), GRATIS("Gratis en la nube (Gemini, Groq, OpenRouter)") }
 
 data class IaConfig(
     val modo: ModoIa = ModoIa.APAGADO,
@@ -53,11 +53,11 @@ data class IaConfig(
     val areas: Set<Area> = Area.entries.toSet(),
     val topeSemanal: Int = 500_000,
     val estrategiaSonnet: Boolean = false,
-    val qwen: EstadoQwen = EstadoQwen()
+    val gratis: EstadoGratis = EstadoGratis()
 ) {
     val localListo get() = localUrl.isNotBlank() && localToken.isNotBlank()
     val claudeListo get() = claudeKey.isNotBlank()
-    fun listo(m: Motor) = when (m) { Motor.LOCAL -> localListo; Motor.CLAUDE -> claudeListo; Motor.NANO -> true; Motor.QWEN -> qwen.listo }
+    fun listo(m: Motor) = when (m) { Motor.LOCAL -> localListo; Motor.CLAUDE -> claudeListo; Motor.NANO -> true; Motor.GRATIS -> gratis.listo }
 }
 
 /** (id del modelo en la API, nombre para mostrar) */
@@ -90,13 +90,15 @@ class IaStore(private val ctx: Context) {
         val pexels = stringPreferencesKey("pexels_key_cifrada")
         val qwen = stringPreferencesKey("qwen_estado")
         val qwenLlaves = stringPreferencesKey("qwen_llaves_cifradas")
+        val gratis = stringPreferencesKey("gratis_estado")
+        val gratisLlaves = stringPreferencesKey("gratis_llaves_cifradas")
     }
 
     val config: Flow<IaConfig> = ctx.iaStore.data.map { p ->
         IaConfig(
             modo = p[K.modo]?.let { runCatching { ModoIa.valueOf(it) }.getOrNull() } ?: ModoIa.APAGADO,
-            gerente = p[K.gerente]?.let { runCatching { Motor.valueOf(it) }.getOrNull() } ?: Motor.LOCAL,
-            anuncios = p[K.anuncios]?.let { runCatching { Motor.valueOf(it) }.getOrNull() } ?: Motor.NANO,
+            gerente = p[K.gerente]?.let { motorDe(it) } ?: Motor.LOCAL,
+            anuncios = p[K.anuncios]?.let { motorDe(it) } ?: Motor.NANO,
             localUrl = p[K.url] ?: "", localToken = p[K.token]?.let { Boveda.abrir(it) } ?: "",
             localNombre = p[K.nombre] ?: "", claudeModelo = p[K.modelo] ?: MODELOS_CLAUDE.first().first,
             claudeKey = p[K.key]?.let { Boveda.abrir(it) } ?: "",
@@ -104,7 +106,7 @@ class IaStore(private val ctx: Context) {
             areas = p[K.areas]?.split(",")?.mapNotNull { n -> Area.entries.firstOrNull { it.name == n } }?.toSet() ?: Area.entries.toSet(),
             topeSemanal = p[K.tope] ?: 500_000,
             estrategiaSonnet = p[K.sonnet] ?: false,
-            qwen = leerQwen(p)
+            gratis = leerGratis(p)
         )
     }
 
@@ -135,49 +137,64 @@ class IaStore(private val ctx: Context) {
         it[K.usoSemana] = s; it[K.usoTokens] = previo + tokens
     }
 
-    // ---------- Alibaba Cloud (Qwen) ----------
+    // ---------- Servicios gratis (Gemini, Groq, OpenRouter) ----------
+
+    /** Quien tenía Alibaba Cloud (ya retirado) pasa a los servicios gratis. */
+    private fun motorDe(n: String): Motor? = if (n == "QWEN") Motor.GRATIS else runCatching { Motor.valueOf(n) }.getOrNull()
 
     private val gson = com.google.gson.Gson()
     private val tipoLlaves = object : com.google.gson.reflect.TypeToken<Map<String, String>>() {}.type
 
-    private fun leerQwen(p: Preferences): EstadoQwen {
-        val cifradas: Map<String, String> = p[K.qwenLlaves]?.let { runCatching { gson.fromJson<Map<String, String>>(it, tipoLlaves) }.getOrNull() } ?: emptyMap()
-        return EstadoQwen.deJson(p[K.qwen], cifradas.mapNotNull { (id, c) -> Boveda.abrir(c)?.let { id to it } }.toMap())
+    private fun leerGratis(p: Preferences): EstadoGratis {
+        val cifradas: Map<String, String> = p[K.gratisLlaves]?.let { runCatching { gson.fromJson<Map<String, String>>(it, tipoLlaves) }.getOrNull() } ?: emptyMap()
+        return EstadoGratis.deJson(p[K.gratis], cifradas.mapNotNull { (id, c) -> Boveda.abrir(c)?.let { id to it } }.toMap())
     }
 
-    val qwen: Flow<EstadoQwen> = ctx.iaStore.data.map { leerQwen(it) }
-    suspend fun qwenActual(): EstadoQwen = qwen.first()
+    val gratis: Flow<EstadoGratis> = ctx.iaStore.data.map { leerGratis(it) }
+    suspend fun gratisActual(): EstadoGratis = gratis.first()
 
-    /** Cambia el estado de Qwen de forma atómica (varias tareas pueden anotar uso a la vez). */
-    private suspend fun editarQwen(f: (EstadoQwen) -> EstadoQwen) = ctx.iaStore.edit { p ->
-        val antes = leerQwen(p)
+    /** Cambia el estado de forma atómica (varias tareas pueden anotar uso o pausas a la vez). */
+    private suspend fun editarGratis(f: (EstadoGratis) -> EstadoGratis) = ctx.iaStore.edit { p ->
+        val antes = leerGratis(p)
         val nuevo = f(antes)
-        p[K.qwen] = nuevo.aJson()
+        p[K.gratis] = nuevo.aJson()
         if (nuevo.cuentas.map { it.id to it.key } != antes.cuentas.map { it.id to it.key })
-            p[K.qwenLlaves] = gson.toJson(nuevo.cuentas.filter { it.key.isNotBlank() }.associate { it.id to Boveda.cerrar(it.key) })
+            p[K.gratisLlaves] = gson.toJson(nuevo.cuentas.filter { it.key.isNotBlank() }.associate { it.id to Boveda.cerrar(it.key) })
+        // Restos de la integración con Alibaba Cloud, que ya no se usa.
+        p.remove(K.qwen); p.remove(K.qwenLlaves)
     }
 
-    suspend fun qwenActivo(on: Boolean) = editarQwen { it.copy(activo = on) }
-    suspend fun qwenAgregar(nombre: String, region: RegionQwen, key: String) = editarQwen { e ->
-        val cuenta = CuentaQwen(java.util.UUID.randomUUID().toString().take(8), nombre.trim().ifBlank { "Cuenta ${e.cuentas.size + 1}" }, region, key.trim())
-        e.copy(activo = true, cuentas = e.cuentas + cuenta, cuentaActiva = cuenta.id)
+    suspend fun gratisActivo(on: Boolean) = editarGratis { it.copy(activo = on) }
+    suspend fun gratisAnonimizar(on: Boolean) = editarGratis { it.copy(anonimizar = on) }
+    suspend fun gratisAgregar(nombre: String, s: Servicio, key: String, catalogo: List<String>) = editarGratis { e ->
+        val id = java.util.UUID.randomUUID().toString().take(8)
+        val cuenta = CuentaGratis(id, nombre.trim().ifBlank { "${s.titulo} ${e.cuentas.count { it.servicio == s } + 1}" }, s, key.trim())
+        val modelos = if (s == Servicio.OPENROUTER && catalogo.isNotEmpty() && e.modelos[s] == null) e.modelos + (s to listasOpenRouter(catalogo)) else e.modelos
+        e.copy(activo = true, cuentas = e.cuentas + cuenta, catalogo = e.catalogo + (id to catalogo), modelos = modelos)
     }
-    suspend fun qwenUsar(id: String) = editarQwen { it.copy(cuentaActiva = id, ultimo = emptyMap()) }
-    suspend fun qwenQuitar(id: String) = editarQwen { e ->
+    suspend fun gratisCatalogo(cuenta: String, s: Servicio, catalogo: List<String>) = editarGratis { e ->
+        e.copy(catalogo = e.catalogo + (cuenta to catalogo), noDisponibles = e.noDisponibles - cuenta,
+            modelos = if (s == Servicio.OPENROUTER && catalogo.isNotEmpty()) e.modelos + (s to listasOpenRouter(catalogo)) else e.modelos)
+    }
+    suspend fun gratisQuitar(id: String) = editarGratis { e ->
         val resto = e.cuentas.filter { it.id != id }
-        e.copy(cuentas = resto, cuentaActiva = if (e.cuentaActiva == id) resto.firstOrNull()?.id else e.cuentaActiva,
-            agotados = e.agotados - id, noDisponibles = e.noDisponibles - id, uso = e.uso - id, activo = e.activo && resto.isNotEmpty())
+        e.copy(cuentas = resto, catalogo = e.catalogo - id, noDisponibles = e.noDisponibles - id, uso = e.uso - id,
+            pausas = e.pausas.filterKeys { !it.startsWith("$id|") }, activo = e.activo && resto.isNotEmpty())
     }
-    suspend fun qwenModelos(t: Tarea, lista: List<String>) = editarQwen { it.copy(modelos = it.modelos + (t to lista.ifEmpty { t.defecto })) }
-    /** Olvida qué modelos se agotaron en la cuenta (por si se recargó saldo o se apagó «Solo cuota gratis»). */
-    suspend fun qwenReintentar(id: String) = editarQwen { it.copy(agotados = it.agotados - id, noDisponibles = it.noDisponibles - id) }
-    suspend fun qwenMarcar(cuenta: String, modelo: String, agotado: Boolean) = editarQwen { e ->
-        if (agotado) e.copy(agotados = e.agotados + (cuenta to (e.agotados[cuenta].orEmpty() + modelo)))
-        else e.copy(noDisponibles = e.noDisponibles + (cuenta to (e.noDisponibles[cuenta].orEmpty() + modelo)))
+    suspend fun gratisModelos(s: Servicio, t: Tarea, lista: List<String>) = editarGratis { e ->
+        e.copy(modelos = e.modelos + (s to (e.modelos[s].orEmpty() + (t to lista.ifEmpty { s.defecto(t) }))))
     }
-    suspend fun qwenUso(cuenta: String, t: Tarea, modelo: String, tokens: Long) = editarQwen { e ->
+    /** Olvida pausas y modelos marcados: todo se vuelve a probar. */
+    suspend fun gratisReintentar() = editarGratis { it.copy(pausas = emptyMap(), noDisponibles = emptyMap()) }
+    suspend fun gratisPausar(cuenta: String, modelo: String, hasta: Long) = editarGratis { e ->
+        val k = "$cuenta|$modelo"; e.copy(pausas = e.pausas + (k to maxOf(hasta, e.pausas[k] ?: 0L)))
+    }
+    suspend fun gratisMarcar(cuenta: String, modelo: String) = editarGratis { e ->
+        e.copy(noDisponibles = e.noDisponibles + (cuenta to (e.noDisponibles[cuenta].orEmpty() + modelo)))
+    }
+    suspend fun gratisUso(cuenta: String, t: Tarea, etiqueta: String, modelo: String, tokens: Long) = editarGratis { e ->
         val deCuenta = e.uso[cuenta].orEmpty()
-        e.copy(uso = e.uso + (cuenta to (deCuenta + (modelo to (deCuenta[modelo] ?: 0L) + tokens))), ultimo = e.ultimo + (t to modelo))
+        e.copy(uso = e.uso + (cuenta to (deCuenta + (modelo to (deCuenta[modelo] ?: 0L) + tokens))), ultimo = e.ultimo + (t to etiqueta))
     }
 
     /** Llave gratis de Pexels para buscar fotos de mejor calidad (opcional; sin ella se usa Openverse). */

@@ -36,7 +36,7 @@ class Datos(val c: AppContainer) {
     }
 
     suspend fun resumenHoy(): JsonObject {
-        val hoy = LocalDate.now()
+        val hoy = com.klsbeauty.app.Reloj.hoy()
         val ventas = repo.visits.list().filter { it.day == hoy.toEpochDay() }
         val (a, b) = rango(hoy)
         val citas = repo.appointments.between(a, b)
@@ -56,11 +56,11 @@ class Datos(val c: AppContainer) {
         val visitas = repo.visits.list()
         val fijos = repo.fixedCosts.list()
         val activos = repo.staff.all().first().count { it.active }
-        val m = Metrics.month(YearMonth.now(), visitas, servicios.associateBy { it.id }, fijos, repo.expenses.all().first(), s, activos)
+        val m = Metrics.month(java.time.YearMonth.from(com.klsbeauty.app.Reloj.hoy()), visitas, servicios.associateBy { it.id }, fijos, repo.expenses.all().first(), s, activos)
         val mc = if (m.ventas > 0) m.mcPct else Metrics.catalogMarginPct(servicios, s.variableCostPct)
         val total = Metrics.fixedTotal(fijos)
         return JsonObject().apply {
-            addProperty("mes", YearMonth.now().toString())
+            addProperty("mes", java.time.YearMonth.from(com.klsbeauty.app.Reloj.hoy()).toString())
             addProperty("ventas", m.ventas); addProperty("servicios", m.servicios); addProperty("ticket_promedio", m.ticket.toLong())
             addProperty("utilidad", m.utilidad); addProperty("meta_utilidad", s.profitGoal)
             addProperty("ventas_para_meta", Metrics.salesForGoal(total, s.profitGoal, mc).toLong())
@@ -101,7 +101,7 @@ class Datos(val c: AppContainer) {
     }
 
     suspend fun proximasCitas(): JsonArray {
-        val (a, _) = rango(LocalDate.now())
+        val (a, _) = rango(com.klsbeauty.app.Reloj.hoy())
         val clientes = repo.clients.list().associateBy { it.id }
         val servicios = repo.services.list().associateBy { it.id }
         return JsonArray().apply {
@@ -134,14 +134,14 @@ class Datos(val c: AppContainer) {
 object Reglas {
     enum class Momento { MANANA, MEDIODIA, CIERRE }
 
-    fun momento(t: LocalTime = LocalTime.now()): Momento? = when (t.hour) {
+    fun momento(t: LocalTime = com.klsbeauty.app.Reloj.hora()): Momento? = when (t.hour) {
         in 7..10 -> Momento.MANANA
         in 12..15 -> Momento.MEDIODIA
         in 18..21 -> Momento.CIERRE
         else -> null
     }
 
-    suspend fun generar(c: AppContainer, m: Momento, hoy: LocalDate = LocalDate.now()): List<SolicitudEntity> {
+    suspend fun generar(c: AppContainer, m: Momento, hoy: LocalDate = com.klsbeauty.app.Reloj.hoy()): List<SolicitudEntity> {
         val repo = c.repo
         val s = repo.settings.current()
         val cfg = c.ia.actual()
@@ -228,7 +228,7 @@ object Reglas {
                 agregar("reporte-$hoy", SolicitudEntity(tipo = SolicitudEntity.REPORTE, titulo = "Reporta el día",
                     detalle = "¿Cuántos servicios hiciste hoy y cuánto dinero entró? Lo comparo con las ventas registradas.", vence = finDia + 10 * 3_600_000L),
                     Area.FINANZAS, 2, rutina = true)
-                val abiertas = citasHoy.count { it.startMillis < System.currentTimeMillis() && it.status in listOf(Estado.PENDIENTE, Estado.CONFIRMADA) }
+                val abiertas = citasHoy.count { it.startMillis < com.klsbeauty.app.Reloj.ms() && it.status in listOf(Estado.PENDIENTE, Estado.CONFIRMADA) }
                 if (abiertas > 0) agregar("cerrar-$hoy", SolicitudEntity(tipo = SolicitudEntity.TAREA,
                     titulo = "Cierra $abiertas ${if (abiertas == 1) "cita" else "citas"} de hoy",
                     detalle = "Márcalas como completadas (registra la venta) o como «No asistió».", vence = finDia), Area.OPERACION, 1)
@@ -243,7 +243,7 @@ object Reglas {
 }
 
 /** Deja en el tablero (columna Ideas) las campañas de fechas comerciales que empiezan en la próxima semana. */
-suspend fun prepararFechas(c: AppContainer, hoy: LocalDate = LocalDate.now()): List<String> {
+suspend fun prepararFechas(c: AppContainer, hoy: LocalDate = com.klsbeauty.app.Reloj.hoy()): List<String> {
     val cfg = c.ia.actual()
     val nuevas = mutableListOf<String>()
     Calendario.proximas(hoy, 7).filter { it.area in cfg.areas && it.desde <= hoy.plusDays(7) }.forEach { f ->
@@ -259,7 +259,7 @@ suspend fun prepararFechas(c: AppContainer, hoy: LocalDate = LocalDate.now()): L
 }
 
 /** Compara lo que reporta la administradora con lo registrado en la app. */
-suspend fun revisarReporte(c: AppContainer, servicios: Int, caja: Long, dia: LocalDate = LocalDate.now()): String {
+suspend fun revisarReporte(c: AppContainer, servicios: Int, caja: Long, dia: LocalDate = com.klsbeauty.app.Reloj.hoy()): String {
     val ventas = c.repo.visits.list().filter { it.day == dia.toEpochDay() }
     val total = ventas.sumOf { it.price + it.tip }
     val partes = mutableListOf<String>()
@@ -267,7 +267,7 @@ suspend fun revisarReporte(c: AppContainer, servicios: Int, caja: Long, dia: Loc
     if (kotlin.math.abs(caja - total) > 2_000) partes += "Reportaste ${Fmt.money(caja)} en caja y lo registrado (con propinas) suma ${Fmt.money(total)}."
     if (partes.isEmpty()) return "Todo cuadra: ${ventas.size} servicios y ${Fmt.money(total)} ✓"
     c.repo.solicitudes.upsert(SolicitudEntity(tipo = SolicitudEntity.TAREA, titulo = "Corrige las ventas de hoy",
-        detalle = partes.joinToString(" ") + " Registra lo que falte en Ventas o corrige lo que sobre.", clave = "cuadre-$dia-${System.currentTimeMillis()}"))
+        detalle = partes.joinToString(" ") + " Registra lo que falte en Ventas o corrige lo que sobre.", clave = "cuadre-$dia-${com.klsbeauty.app.Reloj.ms()}"))
     return "No cuadra: " + partes.joinToString(" ")
 }
 
@@ -275,19 +275,21 @@ suspend fun revisarReporte(c: AppContainer, servicios: Int, caja: Long, dia: Loc
 class GerenteWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
     override suspend fun doWork(): Result {
         val c = (applicationContext as KlsApp).container
+        // Durante la prueba beta el reloj está adelantado: el gerente real no debe actuar con esa hora.
+        if (com.klsbeauty.app.beta.Simulador.corriendo) return Result.success()
         val cfg = c.ia.actual()
         if (cfg.modo != ModoIa.GERENTE) return Result.success()
         val m = Reglas.momento() ?: return Result.success()
         val nuevas = Reglas.generar(c, m)
         val lineas = mutableListOf<String>()
         val prefs = applicationContext.getSharedPreferences("gerente", Context.MODE_PRIVATE)
-        val hoy = LocalDate.now().toString()
+        val hoy = com.klsbeauty.app.Reloj.hoy().toString()
         var titulo = "El gerente te pide"
         if (m == Reglas.Momento.MANANA && prefs.getString("ronda", "") != hoy) {
             prefs.edit().putString("ronda", hoy).apply()
             if (Area.FINANZAS in cfg.areas) lineas += "🎯 " + calcularCuota(c).frase()
             lineas += prepararFechas(c)
-            val semanal = LocalDate.now().dayOfWeek == DayOfWeek.MONDAY
+            val semanal = com.klsbeauty.app.Reloj.hoy().dayOfWeek == DayOfWeek.MONDAY
             runCatching { rondaGerente(applicationContext, c, semanal) }.getOrNull()?.takeIf { it.isNotBlank() }?.let {
                 lineas += it; titulo = if (semanal) "Plan de la semana" else "Buenos días, habla el gerente"
             }

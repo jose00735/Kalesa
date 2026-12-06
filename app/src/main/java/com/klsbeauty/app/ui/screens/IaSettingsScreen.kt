@@ -81,11 +81,11 @@ fun IaSettingsScreen(c: AppContainer) {
                 cfg.gerente == Motor.LOCAL) { scope.launch { c.ia.motorGerente(Motor.LOCAL) } }
             Opcion(Motor.CLAUDE.titulo, if (cfg.claudeListo) "Conectado. Funciona en cualquier lugar con internet; se paga por uso." else "El más capaz. Necesita una cuenta de Claude con saldo.",
                 cfg.gerente == Motor.CLAUDE) { scope.launch { c.ia.motorGerente(Motor.CLAUDE) } }
-            Opcion(Motor.QWEN.titulo, when {
-                    cfg.qwen.listo -> "Conectado a «${cfg.qwen.cuenta?.nombre}». Gratis mientras dure la cuota; usa modelos medianos y el más capaz para el plan semanal."
-                    cfg.qwen.cuentas.isNotEmpty() && !cfg.qwen.activo -> "Apagado. Enciéndelo abajo para usarlo."
-                    else -> "Cuota gratis de 90 días por modelo. Conecta una cuenta abajo."
-                }, cfg.gerente == Motor.QWEN) { scope.launch { c.ia.motorGerente(Motor.QWEN) } }
+            Opcion(Motor.GRATIS.titulo, when {
+                    cfg.gratis.listo -> "Conectado: ${cfg.gratis.conLlave.joinToString { it.servicio.titulo }}. Gratis; si se llena el límite del día salta al siguiente servicio."
+                    cfg.gratis.cuentas.isNotEmpty() && !cfg.gratis.activo -> "Apagado. Enciéndelo abajo para usarlo."
+                    else -> "Gemini, Groq u OpenRouter, sin tarjeta. Conecta uno abajo."
+                }, cfg.gerente == Motor.GRATIS) { scope.launch { c.ia.motorGerente(Motor.GRATIS) } }
             if (!cfg.listo(cfg.gerente)) Tag("Falta configurar ${cfg.gerente.titulo}", TagKind.ALERTA)
         }
 
@@ -94,7 +94,7 @@ fun IaSettingsScreen(c: AppContainer) {
             Opcion(Motor.NANO.titulo, "Gratis y sin internet. Estado: ${nano?.texto ?: "consultando…"}", cfg.anuncios == Motor.NANO) { scope.launch { c.ia.motorAnuncios(Motor.NANO) } }
             Opcion(Motor.LOCAL.titulo, "Mejor español que Nano; la PC debe estar encendida.", cfg.anuncios == Motor.LOCAL) { scope.launch { c.ia.motorAnuncios(Motor.LOCAL) } }
             Opcion(Motor.CLAUDE.titulo, "La mejor redacción; se paga por uso (centavos por anuncio).", cfg.anuncios == Motor.CLAUDE) { scope.launch { c.ia.motorAnuncios(Motor.CLAUDE) } }
-            Opcion(Motor.QWEN.titulo, "Buen español con modelos pequeños y rápidos; gratis mientras dure la cuota.", cfg.anuncios == Motor.QWEN) { scope.launch { c.ia.motorAnuncios(Motor.QWEN) } }
+            Opcion(Motor.GRATIS.titulo, "Buen español y muy rápido (Groq primero); gratis dentro del límite diario.", cfg.anuncios == Motor.GRATIS) { scope.launch { c.ia.motorAnuncios(Motor.GRATIS) } }
             InfoBox(BoxKind.NOTA, "Sobre Gemini Nano", "Google lo ha validado sobre todo en inglés y coreano: en español a veces escribe raro. Si pasa, cambia a la IA local o a Claude. Los textos siempre pasan por las reglas de la marca antes de entrar en la plantilla.")
             when (nano) {
                 EstadoNano.DESCARGABLE -> Button(enabled = bajandoNano == null, onClick = {
@@ -144,12 +144,12 @@ fun IaSettingsScreen(c: AppContainer) {
             }
         }
 
-        SeccionQwen(c, cfg.qwen, cfg.localListo) { probar(Motor.QWEN) }
+        SeccionGratis(c, cfg.gratis, cfg.localListo) { probar(Motor.GRATIS) }
 
         val uso by c.ia.usoSemanal.collectAsState(initial = 0L)
         SectionTitle("Tope de gasto en la nube")
         KlsCard {
-            Text("Solo cuenta Claude: la IA de tu PC, Gemini Nano y la cuota gratis de Alibaba Cloud no suman aquí. Al llegar al tope, el gerente sigue con tu PC o con las reglas fijas.", color = Kls.Gris, fontSize = 13.sp)
+            Text("Solo cuenta Claude: la IA de tu PC, Gemini Nano y los servicios gratis no suman aquí. Al llegar al tope, el gerente sigue con tu PC o con las reglas fijas.", color = Kls.Gris, fontSize = 13.sp)
             val opciones = listOf(250_000 to "250 mil tokens por semana", 500_000 to "500 mil tokens por semana (recomendado)", 1_000_000 to "1 millón de tokens por semana", 0 to "Sin tope")
             SelectField("Tope semanal", opciones.firstOrNull { it.first == cfg.topeSemanal }?.second ?: "${cfg.topeSemanal}", opciones.map { it.second }) { n ->
                 opciones.firstOrNull { it.second == n }?.let { scope.launch { c.ia.tope(it.first) } }
@@ -167,7 +167,7 @@ fun IaSettingsScreen(c: AppContainer) {
 
         prueba?.let { InfoBox(if (it.startsWith("✓")) BoxKind.IDEA else BoxKind.NOTA, "Prueba", it) }
 
-        InfoBox(BoxKind.NOTA, "Qué se envía", "Al gerente solo le llegan cifras del negocio y primeros nombres de clientas; nunca teléfonos ni fichas completas. Con la IA local nada sale de tu casa; con Claude o Alibaba Cloud esas cifras viajan a sus servidores. Las llaves y el emparejamiento quedan cifrados en este teléfono y no van en los backups.")
+        InfoBox(BoxKind.NOTA, "Qué se envía", "Al gerente solo le llegan cifras del negocio y primeros nombres de clientas; nunca teléfonos ni fichas completas. Con la IA local nada sale de tu casa; con Claude o los servicios gratis esas cifras viajan a sus servidores (con «Ocultar datos de las clientas», los nombres van cambiados por alias). Las llaves y el emparejamiento quedan cifrados en este teléfono y no van en los backups.")
     }
 
     if (asistenteClaude) AsistenteClaude(onDismiss = { asistenteClaude = false }) { key, modelo -> scope.launch { c.ia.claude(key, modelo); c.ia.motorGerente(Motor.CLAUDE) } }

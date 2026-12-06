@@ -10,10 +10,10 @@ import java.time.LocalDate
  * y los días anteriores quedan como historial (un día → sus mensajes).
  */
 object Conversaciones {
-    fun hoy(): Long = LocalDate.now().toEpochDay()
+    fun hoy(): Long = com.klsbeauty.app.Reloj.hoy().toEpochDay()
 
     /** Guarda un mensaje en el día que le toca y actualiza el resumen del día. */
-    suspend fun guardar(repo: Repository, rol: String, texto: String, error: Boolean = false, dia: Long = hoy(), ahora: Long = System.currentTimeMillis()): Long =
+    suspend fun guardar(repo: Repository, rol: String, texto: String, error: Boolean = false, dia: Long = hoy(), ahora: Long = com.klsbeauty.app.Reloj.ms()): Long =
         repo.db.withTransaction {
             val d = repo.chat.dia(dia) ?: ChatDiaEntity(dia = dia).let { it.copy(id = repo.chat.upsertDia(it)) }
             val titulo = d.titulo.ifBlank { if (rol == ChatMensajeEntity.DUENA) titulo(texto) else "" }

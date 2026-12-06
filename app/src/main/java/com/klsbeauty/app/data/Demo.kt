@@ -53,7 +53,7 @@ object Demo {
     fun aporte(s: ServiceEntity, precio: Long, varPct: Int) = precio - s.supplyCost - precio * varPct / 100.0
 
     /** Genera el negocio inventado. Puro y repetible (misma semilla, mismos datos) para poder probarlo. */
-    fun generar(servicios: List<ServiceEntity>, fijos: Long, varPct: Int, hoy: LocalDate = LocalDate.now(), rnd: Random = Random(7)): Datos {
+    fun generar(servicios: List<ServiceEntity>, fijos: Long, varPct: Int, hoy: LocalDate = com.klsbeauty.app.Reloj.hoy(), rnd: Random = Random(7)): Datos {
         val activos = servicios.filter { it.active && (peso[it.code] ?: 0.0) > 0 }
         val total = activos.sumOf { peso[it.code]!! }
         fun servicio(): ServiceEntity {
@@ -124,7 +124,7 @@ object Demo {
         repeat(6) {
             while (!laborable(d)) d = d.plusDays(1)
             horas.shuffled(rnd).take(rnd.nextInt(2, 4)).sorted().forEach { h ->
-                if (d == hoy && h <= java.time.LocalTime.now().hour) return@forEach
+                if (d == hoy && h <= com.klsbeauty.app.Reloj.hora().hour) return@forEach
                 val cl = clientasOk[rnd.nextInt(clientasOk.size)]; val s = servicio()
                 val cerca = d.toEpochDay() - hoyD <= 1
                 citas += AppointmentEntity(clientId = cl.id, clientName = cl.name, serviceId = s.id,
@@ -173,7 +173,7 @@ object Demo {
             datos.membresias.forEach { r.membresias.upsert(it) }
             datos.pagos.forEach { r.membresias.upsertPago(it) }
         }
-        val hoy = LocalDate.now().toEpochDay()
+        val hoy = com.klsbeauty.app.Reloj.hoy().toEpochDay()
         // Inventario andando: casi todo con existencias, un par por pedir y uno por vencer.
         r.products.list().forEachIndexed { i, p ->
             val stock = when (i % 7) { 3 -> (p.minStock * 0.5); 5 -> 0.0; else -> p.minStock * (2 + i % 3) }
@@ -184,7 +184,7 @@ object Demo {
         r.investment.list().filter { it.phase == "A" }.forEach { r.investment.upsert(it.copy(purchased = true)) }
 
         // Lo que el gerente ya viene haciendo.
-        val ahora = System.currentTimeMillis()
+        val ahora = com.klsbeauty.app.Reloj.ms()
         val quien = datos.clientas.map { it.name.substringBefore(' ') }
         listOf(
             SolicitudEntity(tipo = SolicitudEntity.CONTACTO, titulo = "Escríbele a ${quien[3]} y ${quien[8]}: llevan más de 40 días sin venir", detalle = "Ofréceles el combo de manos y pies para esta semana.", origen = "IA", area = "CLIENTAS", prioridad = 1, creada = ahora - 3_600_000),

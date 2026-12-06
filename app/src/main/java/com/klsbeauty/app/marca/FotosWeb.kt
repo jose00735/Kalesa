@@ -27,7 +27,7 @@ object FotosWeb {
         }
     }
 
-    private const val AGENTE = "Kalesa/1.10 (Android; app de salón)"
+    private const val AGENTE = "Kalesa/1.11 (Android; app de salón)"
 
     private suspend fun getJson(url: String, cabeceras: Map<String, String> = emptyMap()): JsonObject = withContext(Dispatchers.IO) {
         val c = (URL(url).openConnection() as HttpURLConnection).apply {

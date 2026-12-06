@@ -39,7 +39,7 @@ fun ReportsScreen(c: AppContainer) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val b = rememberBiz(c)
-    var ym by remember { mutableStateOf(YearMonth.now()) }
+    var ym by remember { mutableStateOf(java.time.YearMonth.from(com.klsbeauty.app.Reloj.hoy())) }
     var trabajando by remember { mutableStateOf(false) }
     val m = b.month(ym)
 

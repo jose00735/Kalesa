@@ -36,7 +36,7 @@ fun AgendaScreen(c: AppContainer) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val b = rememberBiz(c)
-    var lunes by remember { mutableStateOf(LocalDate.now().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))) }
+    var lunes by remember { mutableStateOf(com.klsbeauty.app.Reloj.hoy().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))) }
     var editando by remember { mutableStateOf<AppointmentEntity?>(null) }
     var nueva by remember { mutableStateOf(false) }
     var borrar by remember { mutableStateOf<AppointmentEntity?>(null) }
@@ -48,7 +48,7 @@ fun AgendaScreen(c: AppContainer) {
     val validas = enSemana.filter { it.status != Estado.CANCELADA && it.status != Estado.NO_ASISTIO }
     val horas = validas.sumOf { it.durationMin } / 60.0
     val esperado = validas.sumOf { b.serviceMap[it.serviceId]?.price ?: 0L }
-    val ahora = System.currentTimeMillis()
+    val ahora = com.klsbeauty.app.Reloj.ms()
     val proximos = b.appointments.filter { it.startMillis in ahora..(ahora + 7 * 86_400_000L) && it.status != Estado.CANCELADA }
     val faltas = b.appointments.count { it.status == Estado.NO_ASISTIO }
 
@@ -66,7 +66,7 @@ fun AgendaScreen(c: AppContainer) {
                 }
             }
             item {
-                TextButton(onClick = { lunes = LocalDate.now().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)) }) {
+                TextButton(onClick = { lunes = com.klsbeauty.app.Reloj.hoy().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)) }) {
                     Text("Ir a esta semana", color = Kls.Oro)
                 }
             }
@@ -128,7 +128,7 @@ fun AgendaScreen(c: AppContainer) {
             FieldSpec("cliente", "Clienta registrada", b.clients.firstOrNull { it.id == a?.clientId }?.name ?: SIN_REGISTRAR, FieldType.SELECT, nombres),
             FieldSpec("nombre", "Nombre (si no está registrada)", a?.clientName.orEmpty()),
             FieldSpec("servicio", "Servicio", b.serviceMap[a?.serviceId]?.name ?: servicios.firstOrNull().orEmpty(), FieldType.SELECT, servicios),
-            FieldSpec("inicio", "Fecha y hora", millisToText(a?.startMillis ?: System.currentTimeMillis()), FieldType.DATETIME, required = true),
+            FieldSpec("inicio", "Fecha y hora", millisToText(a?.startMillis ?: com.klsbeauty.app.Reloj.ms()), FieldType.DATETIME, required = true),
             FieldSpec("dur", "Duración (minutos, vacío = la del servicio)", a?.durationMin?.toString().orEmpty(), FieldType.INT),
             FieldSpec("estado", "Estado", a?.status ?: Estado.PENDIENTE, FieldType.SELECT, Estado.todos),
             FieldSpec("notas", "Notas (abono, diseño pedido…)", a?.notes.orEmpty(), FieldType.MULTILINE)

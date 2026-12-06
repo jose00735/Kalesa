@@ -58,7 +58,7 @@ object Metrics {
         )
     }
 
-    fun lastMonthsSales(visits: List<VisitEntity>, n: Int, today: LocalDate = LocalDate.now()): List<Pair<YearMonth, Long>> {
+    fun lastMonthsSales(visits: List<VisitEntity>, n: Int, today: LocalDate = com.klsbeauty.app.Reloj.hoy()): List<Pair<YearMonth, Long>> {
         val actual = YearMonth.from(today)
         return (n - 1 downTo 0).map { k ->
             val ym = actual.minusMonths(k.toLong())
@@ -72,7 +72,7 @@ object Metrics {
         clients: List<ClientEntity>,
         visits: List<VisitEntity>,
         settings: BusinessSettings,
-        today: LocalDate = LocalDate.now()
+        today: LocalDate = com.klsbeauty.app.Reloj.hoy()
     ): List<ClientStats> {
         val porClienta = visits.filter { it.clientId != null }.groupBy { it.clientId!! }
         val hoy = today.toEpochDay()
@@ -103,7 +103,7 @@ object Metrics {
         clients: List<ClientEntity>,
         visits: List<VisitEntity>,
         months: Int,
-        today: LocalDate = LocalDate.now()
+        today: LocalDate = com.klsbeauty.app.Reloj.hoy()
     ): Retention {
         val actFrom = today.minusMonths(months.toLong()).plusDays(1)
         val baseTo = today.minusMonths(months.toLong())
@@ -148,7 +148,7 @@ object Metrics {
     }
 
     /** Próximos cumpleaños dentro de [days] días; el campo guarda "día/mes" o "día-mes". */
-    fun birthdays(clients: List<ClientEntity>, days: Int = 30, today: LocalDate = LocalDate.now()): List<Pair<LocalDate, ClientEntity>> =
+    fun birthdays(clients: List<ClientEntity>, days: Int = 30, today: LocalDate = com.klsbeauty.app.Reloj.hoy()): List<Pair<LocalDate, ClientEntity>> =
         clients.mapNotNull { c ->
             val partes = c.birthday.split("/", "-").mapNotNull { it.trim().toIntOrNull() }
             if (partes.size < 2) return@mapNotNull null
@@ -163,7 +163,7 @@ object Metrics {
         else -> StockStatus.OK
     }
 
-    fun expiresSoon(p: ProductEntity, days: Int, today: LocalDate = LocalDate.now()): Boolean =
+    fun expiresSoon(p: ProductEntity, days: Int, today: LocalDate = com.klsbeauty.app.Reloj.hoy()): Boolean =
         p.expiryDay != null && p.expiryDay - today.toEpochDay() <= days
 
     fun suggestedOrder(p: ProductEntity): Double =

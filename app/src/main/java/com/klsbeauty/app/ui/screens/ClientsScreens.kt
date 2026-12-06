@@ -142,7 +142,7 @@ fun ClientDetailScreen(c: AppContainer, id: Long, nav: NavHostController) {
     var fotoBorrar by remember { mutableStateOf<PhotoEntity?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) scope.launch {
-            val rel = "photos/client_${id}_${System.currentTimeMillis()}.jpg"
+            val rel = "photos/client_${id}_${com.klsbeauty.app.Reloj.ms()}.jpg"
             withContext(Dispatchers.IO) {
                 val f = File(ctx.filesDir, rel).also { it.parentFile?.mkdirs() }
                 ctx.contentResolver.openInputStream(uri)?.use { i -> f.outputStream().use { o -> i.copyTo(o) } }

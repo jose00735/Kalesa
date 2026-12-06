@@ -2,11 +2,18 @@
 Unicode true
 !include "MUI2.nsh"
 !define APP "Kalesa IA Estacion"
-!define VERSION "1.0.1"
+!define VERSION "1.2.0"
 Name "Kalesa IA · Estación"
 OutFile "KalesaIA-Estacion-Instalador-${VERSION}.exe"
 InstallDir "$PROGRAMFILES64\Kalesa IA"
 RequestExecutionLevel admin
+VIProductVersion "${VERSION}.0"
+VIAddVersionKey "ProductName" "Kalesa IA Estacion"
+VIAddVersionKey "FileVersion" "${VERSION}"
+VIAddVersionKey "ProductVersion" "${VERSION}"
+VIAddVersionKey "CompanyName" "Kalesa Belleza Integral"
+VIAddVersionKey "FileDescription" "Instalador de Kalesa IA Estacion"
+VIAddVersionKey "LegalCopyright" "Kalesa Belleza Integral"
 SetCompressor /SOLID lzma
 
 !define MUI_FINISHPAGE_RUN "$INSTDIR\kalesa-estacion.exe"
@@ -23,7 +30,7 @@ Section "Instalar"
   nsExec::Exec 'taskkill /F /IM kalesa-estacion.exe'
   nsExec::Exec 'taskkill /F /IM llama-server.exe'
   SetOutPath "$INSTDIR"
-  File "..\target\x86_64-pc-windows-gnu\release\kalesa-estacion.exe"
+  File "..\target\release\kalesa-estacion.exe"
   File "LEEME.txt"
   WriteUninstaller "$INSTDIR\Desinstalar.exe"
   CreateDirectory "$SMPROGRAMS\Kalesa IA"
@@ -38,6 +45,9 @@ Section "Instalar"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\KalesaIA" "DisplayVersion" "${VERSION}"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\KalesaIA" "Publisher" "Kalesa Belleza Integral"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\KalesaIA" "UninstallString" '"$INSTDIR\Desinstalar.exe"'
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\KalesaIA" "DisplayIcon" "$INSTDIR\kalesa-estacion.exe"
+  WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\KalesaIA" "NoModify" 1
+  WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\KalesaIA" "NoRepair" 1
 SectionEnd
 
 Section "Uninstall"

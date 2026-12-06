@@ -42,7 +42,7 @@ private val RUTINAS = listOf(
     Rutina("m_mejora", Periodo.MES, "Escoger UNA mejora para el próximo mes", "Y medirla")
 )
 
-private fun clavePeriodo(p: Periodo, hoy: LocalDate = LocalDate.now()) = when (p) {
+private fun clavePeriodo(p: Periodo, hoy: LocalDate = com.klsbeauty.app.Reloj.hoy()) = when (p) {
     Periodo.HOY -> hoy.toString()
     Periodo.SEMANA -> "${hoy.get(IsoFields.WEEK_BASED_YEAR)}-W${hoy.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR)}"
     Periodo.MES -> "${hoy.year}-${hoy.monthValue}"
@@ -56,8 +56,8 @@ fun PendingScreen(c: AppContainer, nav: NavHostController) {
     val b = rememberBiz(c)
     val hechas by c.settings.routineDone.collectAsState(initial = emptyMap())
     val ultimoBackup by c.settings.lastBackup.collectAsState(initial = 0L to "")
-    val ahora = System.currentTimeMillis()
-    val hoy = LocalDate.now()
+    val ahora = com.klsbeauty.app.Reloj.ms()
+    val hoy = com.klsbeauty.app.Reloj.hoy()
 
     val auto = remember(b, ultimoBackup) {
         val l = mutableListOf<Pendiente>()

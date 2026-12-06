@@ -1,10 +1,22 @@
-Kalesa IA - Estacion 1.0.1
+Kalesa IA - Estacion 1.1.0
 
 1. Ejecuta el instalador y abre la estacion.
-2. Pulsa "Preparar todo": descarga el motor llama.cpp (Vulkan) y el modelo Qwen 3.6 35B-A3B (cerca de 20 GB).
-3. Cuando diga "En linea", ve a "Conectar telefono" y sigue los pasos en la app Kalesa.
+2. En "Modelo" elige cual usar (por defecto el Maximo):
+   - Maximo: Qwen 3.6 35B-A3B (cerca de 20 GB). El mas listo; usa la GPU y parte de la RAM.
+   - Equilibrado: Qwen 3.8 27B (cerca de 12 GB). Cabe entero en una GPU de 16 GB.
+   - Ligero: Qwen 3.5 9B (cerca de 6 GB). Para PCs mas modestas.
+3. Pulsa "Preparar todo": descarga el motor llama.cpp (Vulkan) y el modelo.
+4. Cuando diga "En linea", ve a "Conectar telefono" y sigue los pasos en la app Kalesa.
 
 Cerrar la ventana no apaga la IA. Para apagarla del todo usa "Salir por completo".
 La estacion se enciende sola al iniciar Windows (se puede desactivar en "Equipo").
 Datos y modelos: %LOCALAPPDATA%\KalesaIA
 Si se corta el internet durante la descarga, la estacion reintenta sola y continua desde donde quedo (no empieza de cero). Si cierras la estacion a mitad de la descarga, al abrirla y pulsar "Preparar todo" tambien continua.
+
+Llevar el modelo a otra PC (sin volver a descargarlo):
+- En esta PC: Modelo -> "Exportar a un .zip". Queda en el Escritorio como Kalesa-modelo-<nombre>.zip.
+- Copialo a una memoria USB o disco externo. Si la memoria es FAT32 no acepta archivos de mas de 4 GB: formateala en exFAT o NTFS.
+- En la otra PC: instala la estacion, ve a Modelo -> "Buscar paquetes" -> "Importar".
+
+ULTIMATE ANTI CRAPPY INTERNET
+Si tu internet se cae a cada rato, en Modelo enciende 'Ultimate anti crappy internet' y pega una clave de acceso de AWS (capa gratis). Una instancia de AWS baja el modelo y lo parte en pedazos de 1 GB; la estacion trae uno por uno y los verifica. Al terminar la instancia se borra sola.

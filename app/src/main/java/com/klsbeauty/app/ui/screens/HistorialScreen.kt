@@ -50,8 +50,8 @@ private fun CambiosTab(c: AppContainer) {
     var posteriores by remember { mutableIntStateOf(0) }
     var lote by remember { mutableStateOf<List<ChangeEntity>?>(null) }
     val lista = cambios.filter { filtro == "Todo" || !it.factura.isNullOrBlank() }
-    val hoy = LocalDate.now()
-    val ahora = System.currentTimeMillis()
+    val hoy = com.klsbeauty.app.Reloj.hoy()
+    val ahora = com.klsbeauty.app.Reloj.ms()
 
     LazyColumn(contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 32.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item { Text("Todo cambio en los datos del negocio queda aquí: qué cambió, cuándo, la nota y la foto de la factura.", color = Kls.Gris, fontSize = 13.sp) }
@@ -129,7 +129,7 @@ private fun CambiosTab(c: AppContainer) {
 fun VolverAtrasScreen(c: AppContainer) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val hoy = LocalDate.now()
+    val hoy = com.klsbeauty.app.Reloj.hoy()
     val puntos = (0..6).map { hoy.minusDays(it.toLong()) }
     var elegido by remember { mutableStateOf<LocalDate?>(null) }
     var preview by remember { mutableStateOf<Map<String, Int>?>(null) }

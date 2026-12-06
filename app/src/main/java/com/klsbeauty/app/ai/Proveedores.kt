@@ -18,7 +18,8 @@ data class Msg(
     val idLlamada: String? = null
 )
 
-data class Llamada(val id: String, val nombre: String, val args: JsonObject)
+/** [firma]: la «thought signature» de Gemini 3, que hay que devolverle tal cual en el siguiente pedido. */
+data class Llamada(val id: String, val nombre: String, val args: JsonObject, val firma: String? = null)
 data class Herramienta(val nombre: String, val descripcion: String, val parametros: JsonObject)
 data class Respuesta(val texto: String, val llamadas: List<Llamada>, val tokens: Long = 0)
 
@@ -33,13 +34,36 @@ interface Proveedor {
 }
 
 fun proveedor(ctx: Context, cfg: IaConfig, motor: Motor, modeloClaude: String = cfg.claudeModelo, tarea: Tarea = Tarea.GERENTE): Proveedor {
+    val p = proveedorDePrueba?.invoke(tarea) ?: proveedorSolo(ctx, cfg, motor, modeloClaude, tarea)
+    return if (com.klsbeauty.app.Sonda.activa) ConSonda(p, tarea, (ctx.applicationContext as? com.klsbeauty.app.KlsApp)?.container?.ia) else p
+}
+
+/** Solo para pruebas automáticas: un motor de mentira en lugar del real. */
+@Volatile var proveedorDePrueba: ((Tarea) -> Proveedor)? = null
+
+/** Prueba beta: anota cada pedido a la IA (motor, modelo, tiempo, tokens, error). */
+class ConSonda(private val p: Proveedor, private val tarea: Tarea, private val store: IaStore?) : Proveedor {
+    override val motor = p.motor
+    override val usaHerramientas = p.usaHerramientas
+    override suspend fun chat(sistema: String, mensajes: List<Msg>, herramientas: List<Herramienta>, maxTokens: Int): Respuesta {
+        val t0 = System.currentTimeMillis()
+        val r = runCatching { p.chat(sistema, mensajes, herramientas, maxTokens) }
+        val ms = System.currentTimeMillis() - t0
+        val modelo = if (motor == Motor.GRATIS && store != null) store.gratisActual().ultimo[tarea].orEmpty() else motor.titulo
+        r.onSuccess { com.klsbeauty.app.Sonda.avisar("ia", "${tarea.name} · $modelo · ${ms} ms · ${it.tokens} tokens · ${it.llamadas.size} herramientas · ${mensajes.size} mensajes") }
+         .onFailure { com.klsbeauty.app.Sonda.avisar("ia_error", "${tarea.name} · ${motor.titulo} · ${ms} ms · ${it.javaClass.simpleName}: ${it.message}") }
+        return r.getOrThrow()
+    }
+}
+
+private fun proveedorSolo(ctx: Context, cfg: IaConfig, motor: Motor, modeloClaude: String, tarea: Tarea): Proveedor {
     val store = (ctx.applicationContext as com.klsbeauty.app.KlsApp).container.ia
     return when (motor) {
         Motor.LOCAL -> LocalProveedor(cfg.localUrl, cfg.localToken)
         Motor.CLAUDE -> ConTope(ClaudeProveedor(cfg.claudeKey, modeloClaude), store, cfg.topeSemanal)
         Motor.NANO -> NanoProveedor(ctx)
-        // Cuando la cuenta agota la cuota gratis de todos los modelos de la tarea, sigue la PC (si está emparejada): gratis igual.
-        Motor.QWEN -> QwenProveedor(store, tarea).let { q -> if (cfg.localListo) ConRespaldo(q, LocalProveedor(cfg.localUrl, cfg.localToken)) else q }
+        // Cuando todos los servicios gratis llegan a su límite para la tarea, sigue la PC (si está emparejada): gratis igual.
+        Motor.GRATIS -> GratisProveedor(ctx, store, tarea).let { g -> if (cfg.localListo) ConRespaldo(g, LocalProveedor(cfg.localUrl, cfg.localToken)) else g }
     }
 }
 
@@ -68,7 +92,7 @@ class ConTope(private val p: Proveedor, private val store: IaStore, private val 
 suspend fun motorUtil(cfg: IaConfig, preferido: Motor, store: IaStore): Motor? {
     val tope = preferido == Motor.CLAUDE && cfg.topeSemanal > 0 && store.usoSemanal.first() >= cfg.topeSemanal
     if (cfg.listo(preferido) && !tope) return preferido
-    return listOf(Motor.QWEN, Motor.LOCAL, Motor.CLAUDE).firstOrNull { it != preferido && cfg.listo(it) &&
+    return listOf(Motor.GRATIS, Motor.LOCAL, Motor.CLAUDE).firstOrNull { it != preferido && cfg.listo(it) &&
         !(it == Motor.CLAUDE && cfg.topeSemanal > 0 && store.usoSemanal.first() >= cfg.topeSemanal) }
 }
 
@@ -203,7 +227,7 @@ fun extraerJson(texto: String): JsonObject? {
     return runCatching { JsonParser.parseString(texto.substring(i, f + 1)).asJsonObject }.getOrNull()
 }
 
-/** Arma el pedido en formato OpenAI (Estación PC y Alibaba Cloud lo entienden igual). */
+/** Arma el pedido en formato OpenAI (la Estación y los servicios gratis lo entienden igual). */
 internal fun cuerpoOpenAi(sistema: String, mensajes: List<Msg>, herramientas: List<Herramienta>, maxTokens: Int): JsonObject {
     val msgs = JsonArray().apply { add(JsonObject().apply { addProperty("role", "system"); addProperty("content", sistema) }) }
     for (m in mensajes) msgs.add(JsonObject().apply {
@@ -215,6 +239,7 @@ internal fun cuerpoOpenAi(sistema: String, mensajes: List<Msg>, herramientas: Li
                     m.llamadas.forEach { l -> add(JsonObject().apply {
                         addProperty("id", l.id); addProperty("type", "function")
                         add("function", JsonObject().apply { addProperty("name", l.nombre); addProperty("arguments", l.args.toString()) })
+                        l.firma?.let { f -> add("extra_content", JsonObject().apply { add("google", JsonObject().apply { addProperty("thought_signature", f) }) }) }
                     }) }
                 })
             }
@@ -237,8 +262,9 @@ internal fun leerOpenAi(r: JsonObject): Respuesta? {
     val m = r.getAsJsonArray("choices")?.firstOrNull()?.asJsonObject?.getAsJsonObject("message") ?: return null
     val llamadas = m.getAsJsonArray("tool_calls")?.mapIndexed { i, t ->
         val f = t.asJsonObject.getAsJsonObject("function")
+        val firma = runCatching { t.asJsonObject.getAsJsonObject("extra_content")?.getAsJsonObject("google")?.get("thought_signature")?.asString }.getOrNull()
         Llamada(t.asJsonObject.get("id")?.asString ?: "llamada_$i", f.get("name").asString,
-            runCatching { JsonParser.parseString(f.get("arguments").asString).asJsonObject }.getOrElse { JsonObject() })
+            runCatching { JsonParser.parseString(f.get("arguments").asString).asJsonObject }.getOrElse { JsonObject() }, firma)
     } ?: emptyList()
     val texto = m.get("content")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
     val u = r.getAsJsonObject("usage")

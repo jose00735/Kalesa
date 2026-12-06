@@ -278,7 +278,7 @@ object ReportPdf {
         val mes = Metrics.month(ym, d.visits, servicios, d.fixed, d.expenses, d.s, d.activeStaff)
         val mcPct = if (mes.ventas > 0) mes.mcPct else Metrics.catalogMarginPct(d.services, d.s.variableCostPct)
         val fijos = mes.fijos + mes.otrosGastos
-        val hoy = if (ym == YearMonth.now()) LocalDate.now() else ym.atEndOfMonth()
+        val hoy = if (ym == java.time.YearMonth.from(com.klsbeauty.app.Reloj.hoy())) com.klsbeauty.app.Reloj.hoy() else ym.atEndOfMonth()
         newPage(x)
         x.c.drawText("Cierre de ${Fmt.month(ym)}", 297.5f, x.y + 6f, paint(AZUL, 24f, x.lora, Paint.Align.CENTER))
         x.y += 34f
@@ -348,8 +348,8 @@ object ReportPdf {
         val base = d.base
         val x = Ctx(hojas, ctx, "INFORME ÍNTEGRO DEL NEGOCIO")
         val servicios = base.services.associateBy { it.id }
-        val ym = YearMonth.now()
-        val hoy = LocalDate.now()
+        val ym = java.time.YearMonth.from(com.klsbeauty.app.Reloj.hoy())
+        val hoy = com.klsbeauty.app.Reloj.hoy()
         val mes = Metrics.month(ym, base.visits, servicios, base.fixed, base.expenses, base.s, base.activeStaff)
         val fmtFecha = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.US)
         val stats = Metrics.clientStats(base.clients, base.visits, base.s, hoy)

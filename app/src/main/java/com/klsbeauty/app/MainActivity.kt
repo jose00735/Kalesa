@@ -1,10 +1,15 @@
 package com.klsbeauty.app
 
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.lifecycleScope
+import com.klsbeauty.app.beta.Simulador
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import com.klsbeauty.app.ui.AppRoot
 import com.klsbeauty.app.ui.theme.KlsTheme
 
@@ -23,5 +28,24 @@ class MainActivity : FragmentActivity() {
                 AppRoot(container)
             }
         }
+    }
+
+    /** Prueba beta: en la demostración, volumen arriba, abajo, arriba en menos de 2 segundos. */
+    private val teclas = ArrayDeque<Pair<Int, Long>>()
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 &&
+            (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)) {
+            val ahora = android.os.SystemClock.uptimeMillis()
+            teclas.addLast(event.keyCode to ahora)
+            while (teclas.size > 3) teclas.removeFirst()
+            if (teclas.size == 3 && ahora - teclas.first().second <= 2000 &&
+                teclas.map { it.first } == listOf(KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_UP)) {
+                teclas.clear()
+                val c = (application as KlsApp).container
+                lifecycleScope.launch { if (c.settings.demo.first()) Simulador.pedirPantalla.value = true }
+            }
+        }
+        return super.dispatchKeyEvent(event)
     }
 }

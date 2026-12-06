@@ -47,7 +47,7 @@ fun MembresiasScreen(c: AppContainer, propuestaId: Long? = null) {
     val items by rememberFlow(emptyList<PlanItemEntity>()) { c.repo.planes.items() }
     val membresias by rememberFlow(emptyList<MembresiaEntity>()) { c.repo.membresias.all() }
     val pagos by rememberFlow(emptyList<MembresiaPagoEntity>()) { c.repo.membresias.pagos() }
-    val hoy = LocalDate.now().toEpochDay()
+    val hoy = com.klsbeauty.app.Reloj.hoy().toEpochDay()
     val porPlan = planes.associateBy { it.id }
     val estados = remember(membresias, planes, items, b.visits) { membresias.map { Membresias.estado(it, porPlan, items, b.visits.filter { v -> v.membresiaId != null }, hoy) } }
     var tab by remember { mutableIntStateOf(0) }
@@ -71,7 +71,7 @@ fun MembresiasScreen(c: AppContainer, propuestaId: Long? = null) {
     }
 
     val activas = estados.filter { it.activa }
-    val mesIni = LocalDate.now().withDayOfMonth(1).toEpochDay()
+    val mesIni = com.klsbeauty.app.Reloj.hoy().withDayOfMonth(1).toEpochDay()
     Box(Modifier.fillMaxSize()) {
         LazyColumn(contentPadding = PaddingValues(16.dp, 12.dp, 16.dp, 96.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item { PageHeader("Ingreso fijo cada mes", "Membresías") }
@@ -244,7 +244,7 @@ private fun PlanDialog(c: AppContainer, b: Biz, plan: PlanEntity?, incluidosIni:
     val incluidos = remember { mutableStateMapOf<Long, Int>().apply { putAll(incluidosIni) } }
     val activos = b.services.filter { it.active || it.id in incluidos }
     val borrador = PlanEntity(id = plan?.id ?: 0L, nombre = nombre.trim(), precio = Fmt.parseLong(precio), vigenciaDias = dias.toIntOrNull()?.coerceIn(7, 365) ?: 30,
-        beneficio = beneficio.trim(), activo = activo, creado = plan?.creado ?: System.currentTimeMillis())
+        beneficio = beneficio.trim(), activo = activo, creado = plan?.creado ?: com.klsbeauty.app.Reloj.ms())
     val mg = Membresias.margen(borrador, incluidos.filter { it.value > 0 }.map { (k, v) -> PlanItemEntity(planId = 0, serviceId = k, cantidad = v) }, b.serviceMap, b.s)
     val cambiaPrecio = plan != null && plan.precio != borrador.precio
 

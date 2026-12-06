@@ -89,6 +89,11 @@ private fun MainScaffold(c: AppContainer) {
     }
 
     if (salirDemo) DemoSalida(c, nav) { salirDemo = false }
+    // Prueba beta: la combinación de volumen (solo en la demostración) abre su pantalla.
+    val pedirBeta by com.klsbeauty.app.beta.Simulador.pedirPantalla.collectAsState()
+    LaunchedEffect(pedirBeta) {
+        if (pedirBeta) { com.klsbeauty.app.beta.Simulador.pedirPantalla.value = false; nav.navigate("beta") { launchSingleTop = true } }
+    }
 
     ModalNavigationDrawer(
         drawerState = drawer,
@@ -166,6 +171,7 @@ private fun MainScaffold(c: AppContainer) {
                 }
                 composable("historial/volver") { VolverAtrasScreen(c) }
                 composable("ajustes/ia") { IaSettingsScreen(c) }
+                composable("beta") { PruebaBetaScreen(c) }
                 composable("gerente?tab={tab}&inicio={inicio}", listOf(
                     navArgument("tab") { type = NavType.IntType; defaultValue = 0 },
                     navArgument("inicio") { type = NavType.StringType; defaultValue = "" })) {

@@ -34,12 +34,12 @@ fun DashboardScreen(c: AppContainer, nav: NavHostController) {
     var nombre by remember { mutableStateOf("") }
     var editar by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { nombre = c.auth.adminName() }
-    val ym = YearMonth.now()
+    val ym = java.time.YearMonth.from(com.klsbeauty.app.Reloj.hoy())
     val m = b.month(ym)
     val mc = b.mcPct(m)
     val fijos = Metrics.fixedTotal(b.fixed)
     val metaVentas = Metrics.salesForGoal(fijos, b.s.profitGoal, mc)
-    val ahora = System.currentTimeMillis()
+    val ahora = com.klsbeauty.app.Reloj.ms()
     val ticketRef = if (m.ticket > 0) m.ticket else b.services.map { it.price }.average().takeIf { !it.isNaN() } ?: 1.0
     val dias = b.s.workDaysMonth.coerceAtLeast(1)
     val es = Locale("es", "CO")
@@ -52,7 +52,7 @@ fun DashboardScreen(c: AppContainer, nav: NavHostController) {
     LaunchedEffect(aviso != null, recorrido, visto) {
         val a = aviso ?: return@LaunchedEffect
         if (recorrido || yaSalto || visto == Long.MAX_VALUE || !a.hayAlgo) return@LaunchedEffect
-        val hoyIni = LocalDate.now().atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val hoyIni = com.klsbeauty.app.Reloj.hoy().atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
         if (a.novedad > visto || visto < hoyIni) { yaSalto = true; verAviso = true }
     }
 
@@ -101,7 +101,7 @@ fun DashboardScreen(c: AppContainer, nav: NavHostController) {
                     color = if (m.utilidad >= b.s.profitGoal) Kls.OkTexto else Kls.Azul, onClick = { nav.navigate("finanzas") })
                 WidgetType.CITAS_HOY -> KlsCard {
                     Text("Citas de hoy", style = MaterialTheme.typography.titleMedium, color = Kls.Azul)
-                    val hoy = b.appointments.filter { millisToDate(it.startMillis) == LocalDate.now() }.sortedBy { it.startMillis }
+                    val hoy = b.appointments.filter { millisToDate(it.startMillis) == com.klsbeauty.app.Reloj.hoy() }.sortedBy { it.startMillis }
                     if (hoy.isEmpty()) Text("Sin citas. Buen día para escribir a clientas en riesgo 💌", color = Kls.Gris, fontSize = 13.sp)
                     hoy.forEach { Text("${millisToTime(it.startMillis)} · ${b.clients.firstOrNull { c0 -> c0.id == it.clientId }?.name ?: it.clientName}", fontSize = 14.sp) }
                 }
@@ -164,7 +164,7 @@ fun DashboardScreen(c: AppContainer, nav: NavHostController) {
     }
     if (recorrido) RecorridoDialog(c, nav) {}
     else if (verAviso) aviso?.let { a ->
-        AvisoGerenteDialog(c, a, nav) { verAviso = false; scope.launch { c.settings.setAvisoVisto(System.currentTimeMillis()) } }
+        AvisoGerenteDialog(c, a, nav) { verAviso = false; scope.launch { c.settings.setAvisoVisto(com.klsbeauty.app.Reloj.ms()) } }
     }
     if (editar) {
         val sel = remember { mutableStateListOf<WidgetType>().apply { addAll(activos) } }
