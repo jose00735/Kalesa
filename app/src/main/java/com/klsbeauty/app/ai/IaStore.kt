@@ -61,6 +61,8 @@ class IaStore(private val ctx: Context) {
         val nombre = stringPreferencesKey("local_nombre")
         val modelo = stringPreferencesKey("claude_modelo")
         val key = stringPreferencesKey("claude_key_cifrada")
+        val tel = stringPreferencesKey("marca_whatsapp")
+        val ig = stringPreferencesKey("marca_instagram")
     }
 
     val config: Flow<IaConfig> = ctx.iaStore.data.map { p ->
@@ -85,6 +87,10 @@ class IaStore(private val ctx: Context) {
     suspend fun claude(key: String, modelo: String) = ctx.iaStore.edit { it[K.key] = Boveda.cerrar(key); it[K.modelo] = modelo }
     suspend fun claudeModelo(modelo: String) = ctx.iaStore.edit { it[K.modelo] = modelo }
     suspend fun olvidarClaude() = ctx.iaStore.edit { it.remove(K.key) }
+
+    /** WhatsApp e Instagram que salen en los anuncios. */
+    val contacto: Flow<Pair<String, String>> = ctx.iaStore.data.map { (it[K.tel] ?: "") to (it[K.ig] ?: "") }
+    suspend fun contacto(tel: String, ig: String) = ctx.iaStore.edit { it[K.tel] = tel.trim(); it[K.ig] = ig.trim() }
 }
 
 /** Cifra secretos con una llave del Android Keystore que nunca sale del teléfono. */

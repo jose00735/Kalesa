@@ -15,10 +15,19 @@ App Android (Kotlin + Jetpack Compose) de gestión para el salón Kalesa: agenda
 - Ruta del negocio (11 etapas), Inversión, Reportes PDF y CSV, Glosario
 - Historial de cambios con deshacer y «Volver atrás» (7 días), backups automáticos y restauración
 
+## Inteligencia artificial (opcional)
+
+- **Modo** en Ajustes → Inteligencia artificial: *Apagado*, *Asistente* (responde en el chat) o *Gerente automático* (revisa el negocio en la mañana, al mediodía y al cierre y asigna pedidos: compras, reporte del día, confirmar citas, escribir a clientas en riesgo).
+- **Motores intercambiables**: IA local en la PC ([`estacion/`](estacion/), Windows, llama.cpp + Vulkan, Qwen 3.6 35B-A3B), **Claude** (asistente guiado para crear la cuenta, recargar saldo y pegar la llave) o **Gemini Nano** en el teléfono (por defecto para anuncios).
+- El gerente solo **consulta** datos (cifras y primeros nombres) y **crea pedidos**; nunca cambia la base de datos. Lo que hace la dueña al responder (p. ej. registrar una compra) queda en el Historial y se puede deshacer.
+- **Estudio de marca**: plantillas del Kit Gráfico (publicación 1080×1350, historia/estado 1080×1920, afiche A5 en PDF) con el logo, la corona y los fondos del kit. Lo que redacta la IA pasa por reglas de marca (largo, sin emojis en el diseño, sin mayúsculas sostenidas, vocabulario) y los descuentos se revisan contra el margen del servicio. Comparte directo a Instagram o WhatsApp.
+- La llave de Claude y el emparejamiento con la PC se guardan cifrados (Android Keystore) y no van en los backups.
+
 ## Pendiente
 
 - Cámara directa en la ficha de clienta (hoy solo galería)
 - Foto de factura en los motivos de cambio
+- Gemini Nano está validado por Google en inglés y coreano; en español puede redactar peor (la app cae a la plantilla fija o se cambia el motor)
 - Pruebas automáticas y comparación visual contra el APK original
 
 ## Compilar
