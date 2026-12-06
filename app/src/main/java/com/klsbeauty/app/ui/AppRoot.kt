@@ -1,10 +1,172 @@
 package com.klsbeauty.app.ui
 
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.NavType
+import androidx.navigation.navArgument
 import com.klsbeauty.app.AppContainer
+import com.klsbeauty.app.ui.components.Coronita
+import com.klsbeauty.app.ui.navigation.Destino
+import com.klsbeauty.app.ui.navigation.Seccion
+import com.klsbeauty.app.ui.screens.*
+import com.klsbeauty.app.ui.theme.Kls
+import kotlinx.coroutines.launch
+
+private enum class Auth { LOADING, SETUP, LOGIN, IN }
 
 @Composable
-fun AppRoot(container: AppContainer) {
-    Text("Kalesa")
+fun AppRoot(c: AppContainer) {
+    var auth by remember { mutableStateOf(Auth.LOADING) }
+    LaunchedEffect(Unit) { auth = if (c.auth.hasAdmin()) Auth.LOGIN else Auth.SETUP }
+    when (auth) {
+        Auth.LOADING -> Box(Modifier.fillMaxSize().background(Kls.Fondo), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(color = Kls.Oro)
+        }
+        Auth.SETUP -> LoginScreen(c, true) { auth = Auth.IN }
+        Auth.LOGIN -> LoginScreen(c, false) { auth = Auth.IN }
+        Auth.IN -> MainScaffold(c)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MainScaffold(c: AppContainer) {
+    val nav = rememberNavController()
+    val drawer = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    val entrada by nav.currentBackStackEntryAsState()
+    val ruta = entrada?.destination?.route ?: Destino.INICIO.route
+    val actual = Destino.entries.firstOrNull { ruta == it.route || ruta.startsWith(it.route + "/") }
+    val enBarra = actual in Destino.barra
+
+    fun ir(d: Destino) {
+        nav.navigate(d.route) {
+            popUpTo(Destino.INICIO.route) { saveState = true }
+            launchSingleTop = true; restoreState = true
+        }
+        scope.launch { drawer.close() }
+    }
+
+    ModalNavigationDrawer(
+        drawerState = drawer,
+        drawerContent = {
+            ModalDrawerSheet(drawerContainerColor = Kls.Fondo) {
+                Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
+                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Coronita(30.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Column {
+                            Text("Kalesa", style = MaterialTheme.typography.titleLarge, color = Kls.Azul)
+                            Text("Belleza Integral", color = Kls.Gris, fontSize = 12.sp)
+                        }
+                    }
+                    Seccion.entries.forEach { s ->
+                        if (s.titulo.isNotEmpty()) {
+                            Text(s.titulo.uppercase(), color = Kls.Oro, fontSize = 11.sp, letterSpacing = 2.sp,
+                                modifier = Modifier.padding(start = 20.dp, top = 12.dp))
+                            Text(s.sub, color = Kls.Gris, fontSize = 11.sp, modifier = Modifier.padding(start = 20.dp, bottom = 4.dp))
+                        } else HorizontalDivider(Modifier.padding(vertical = 8.dp), color = Kls.Linea)
+                        Destino.entries.filter { it.seccion == s }.forEach { d ->
+                            NavigationDrawerItem(
+                                label = { Text(d.titulo) }, icon = { Icon(d.icono, null) },
+                                selected = d == actual, onClick = { ir(d) },
+                                colors = NavigationDrawerItemDefaults.colors(
+                                    selectedContainerColor = Kls.Azul, selectedTextColor = Kls.OroBrillo,
+                                    selectedIconColor = Kls.OroBrillo, unselectedContainerColor = Color0
+                                ),
+                                modifier = Modifier.padding(horizontal = 10.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    ) {
+        Scaffold(
+            containerColor = Kls.Fondo,
+            topBar = {
+                TopAppBar(
+                    title = { Text(actual?.titulo ?: titleFor(ruta), style = MaterialTheme.typography.titleLarge) },
+                    navigationIcon = {
+                        IconButton(onClick = { scope.launch { drawer.open() } }) { Icon(Icons.Filled.Menu, "Menú") }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Kls.Fondo, titleContentColor = Kls.Azul,
+                        navigationIconContentColor = Kls.Azul)
+                )
+            },
+            bottomBar = {
+                NavigationBar(containerColor = Kls.Azul) {
+                    Destino.barra.forEach { d ->
+                        NavigationBarItem(
+                            selected = d == actual, onClick = { ir(d) },
+                            icon = { Icon(d.icono, null) }, label = { Text(d.etiquetaCorta, fontSize = 11.sp) },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = Kls.Azul, selectedTextColor = Kls.OroBrillo,
+                                indicatorColor = Kls.OroBrillo, unselectedIconColor = Kls.Beige, unselectedTextColor = Kls.Beige
+                            )
+                        )
+                    }
+                }
+            }
+        ) { pad ->
+            NavHost(nav, startDestination = Destino.INICIO.route, modifier = Modifier.padding(pad)) {
+                Destino.entries.forEach { d -> composable(d.route) { Pantalla(d, c, nav) } }
+                composable("ruta/{n}", listOf(navArgument("n") { type = NavType.IntType })) {
+                    EtapaScreen(c, it.arguments?.getInt("n") ?: 1)
+                }
+                composable("clienta/{id}", listOf(navArgument("id") { type = NavType.LongType })) {
+                    ClientDetailScreen(c, it.arguments?.getLong("id") ?: 0L, nav)
+                }
+                composable("historial/volver") { VolverAtrasScreen(c) }
+            }
+        }
+    }
+}
+
+private val Color0 = androidx.compose.ui.graphics.Color.Transparent
+
+private fun titleFor(ruta: String) = when {
+    ruta.startsWith("ruta/") -> "Etapa"
+    ruta.startsWith("clienta/") -> "Ficha de clienta"
+    ruta == "historial/volver" -> "Volver atrás"
+    else -> "Kalesa"
+}
+
+@Composable
+fun Pantalla(d: Destino, c: AppContainer, nav: NavHostController) {
+    when (d) {
+        Destino.INICIO -> DashboardScreen(c, nav)
+        Destino.AGENDA -> AgendaScreen(c)
+        Destino.CLIENTAS -> ClientsScreen(c, nav)
+        Destino.VENTAS -> SalesScreen(c)
+        Destino.PENDIENTES -> PendingScreen(c, nav)
+        Destino.INVENTARIO -> InventoryScreen(c)
+        Destino.FINANZAS -> FinanceScreen(c)
+        Destino.RETENCION -> RetentionScreen(c)
+        Destino.RUTA -> RouteScreen(c, nav)
+        Destino.SERVICIOS -> ServicesScreen(c)
+        Destino.REPORTES -> ReportsScreen(c)
+        Destino.INVERSION -> InvestmentScreen(c)
+        Destino.EQUIPO -> TeamScreen(c)
+        Destino.MERCADO -> MarketScreen(c)
+        Destino.GLOSARIO -> GlossaryScreen()
+        Destino.HISTORIAL -> HistorialScreen(c, nav)
+        Destino.AJUSTES -> SettingsScreen(c)
+    }
 }
