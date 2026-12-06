@@ -63,6 +63,11 @@ fun SettingsScreen(c: AppContainer, nav: NavHostController? = null) {
             KeyValue("Comisión por defecto", "${s.commissionPct} %"); KeyValue("Clienta perdida después de", "${s.lostAfterDays} días")
             Text("Toca para editar", color = Kls.Oro, fontSize = 12.sp)
         }
+        SectionTitle("Inteligencia artificial")
+        KlsCard(onClick = { nav?.navigate("ajustes/ia") }) {
+            Text("Gerente IA, anuncios, IA local (tu PC), Claude y Gemini Nano", color = Kls.Texto)
+            Text("Toca para configurar", color = Kls.Oro, fontSize = 12.sp)
+        }
         SectionTitle("Historial y revisiones")
         KlsCard {
             Text("Cada cambio queda registrado con su nota y su factura. Puedes deshacer un cambio o volver todo a como estaba un día de los últimos 7.", color = Kls.Gris, fontSize = 13.sp)

@@ -134,6 +134,7 @@ private fun MainScaffold(c: AppContainer) {
                     ClientDetailScreen(c, it.arguments?.getLong("id") ?: 0L, nav)
                 }
                 composable("historial/volver") { VolverAtrasScreen(c) }
+                composable("ajustes/ia") { IaSettingsScreen(c) }
             }
         }
     }
@@ -145,6 +146,7 @@ private fun titleFor(ruta: String) = when {
     ruta.startsWith("ruta/") -> "Etapa"
     ruta.startsWith("clienta/") -> "Ficha de clienta"
     ruta == "historial/volver" -> "Volver atrás"
+    ruta == "ajustes/ia" -> "Inteligencia artificial"
     else -> "Kalesa"
 }
 
@@ -168,5 +170,7 @@ fun Pantalla(d: Destino, c: AppContainer, nav: NavHostController) {
         Destino.GLOSARIO -> GlossaryScreen()
         Destino.HISTORIAL -> HistorialScreen(c, nav)
         Destino.AJUSTES -> SettingsScreen(c, nav)
+        Destino.GERENTE -> GerenteScreen(c, nav)
+        Destino.ESTUDIO -> EstudioScreen(c, nav)
     }
 }
