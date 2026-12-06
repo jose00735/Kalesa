@@ -158,7 +158,7 @@ fun Pantalla(d: Destino, c: AppContainer, nav: NavHostController) {
         Destino.PENDIENTES -> PendingScreen(c, nav)
         Destino.INVENTARIO -> InventoryScreen(c)
         Destino.FINANZAS -> FinanceScreen(c)
-        Destino.RETENCION -> RetentionScreen(c)
+        Destino.RETENCION -> RetentionScreen(c, nav)
         Destino.RUTA -> RouteScreen(c, nav)
         Destino.SERVICIOS -> ServicesScreen(c)
         Destino.REPORTES -> ReportsScreen(c)

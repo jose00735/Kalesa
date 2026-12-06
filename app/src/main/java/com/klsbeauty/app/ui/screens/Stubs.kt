@@ -7,8 +7,6 @@ import com.klsbeauty.app.ui.components.EmptyState
 
 @Composable private fun P(t: String) = EmptyState(t)
 @Composable fun DashboardScreen(c: AppContainer, nav: NavHostController) = P("Panel general")
-@Composable fun PendingScreen(c: AppContainer, nav: NavHostController) = P("Pendientes")
-@Composable fun RetentionScreen(c: AppContainer) = P("Retención")
 @Composable fun RouteScreen(c: AppContainer, nav: NavHostController) = P("Ruta")
 @Composable fun ServicesScreen(c: AppContainer) = P("Servicios")
 @Composable fun ReportsScreen(c: AppContainer) = P("Reportes")
