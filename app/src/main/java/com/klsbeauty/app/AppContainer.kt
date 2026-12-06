@@ -15,4 +15,5 @@ class AppContainer(context: Context) {
     val repo = Repository(db, settings)
     val auth = AuthManager(settings)
     val backup = BackupManager(app, this)
+    val ia = com.klsbeauty.app.ai.IaStore(app)
 }

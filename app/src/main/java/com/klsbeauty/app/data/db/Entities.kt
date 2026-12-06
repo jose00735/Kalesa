@@ -195,3 +195,29 @@ data class ChangeEntity(
     val lote: String,
     val deshechoPor: Long? = null
 )
+
+/** Pedido del gerente (reglas o IA) a la administradora: comprar, reportar, escribir a alguien… */
+@Entity(tableName = "solicitudes", indices = [Index(value = ["estado"]), Index(value = ["clave"])])
+data class SolicitudEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val creada: Long = System.currentTimeMillis(),
+    val tipo: String,
+    val titulo: String,
+    val detalle: String = "",
+    val estado: String = PENDIENTE,
+    val vence: Long? = null,
+    val respuesta: String = "",
+    val origen: String = "REGLA",
+    val clave: String = "",
+    val datos: String = ""
+) {
+    companion object {
+        const val PENDIENTE = "PENDIENTE"
+        const val HECHA = "HECHA"
+        const val DESCARTADA = "DESCARTADA"
+        const val COMPRA = "COMPRA"
+        const val REPORTE = "REPORTE"
+        const val TAREA = "TAREA"
+        const val CONTACTO = "CONTACTO"
+    }
+}

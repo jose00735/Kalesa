@@ -299,3 +299,21 @@ interface ChangeDao {
     @Query("UPDATE historial SET deshechoPor = :by WHERE id IN (:ids)")
     suspend fun markUndone(ids: List<Long>, by: Long)
 }
+
+@Dao
+interface SolicitudDao {
+    @Query("SELECT * FROM solicitudes ORDER BY (estado = 'PENDIENTE') DESC, creada DESC LIMIT 200")
+    fun all(): Flow<List<SolicitudEntity>>
+
+    @Query("SELECT COUNT(*) FROM solicitudes WHERE estado = 'PENDIENTE'")
+    fun pendientes(): Flow<Int>
+
+    @Query("SELECT * FROM solicitudes WHERE estado = 'PENDIENTE'")
+    suspend fun listPendientes(): List<SolicitudEntity>
+
+    @Query("SELECT COUNT(*) FROM solicitudes WHERE clave = :clave")
+    suspend fun existe(clave: String): Int
+
+    @Upsert
+    suspend fun upsert(e: SolicitudEntity): Long
+}

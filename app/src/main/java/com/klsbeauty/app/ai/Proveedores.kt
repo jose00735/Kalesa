@@ -1,0 +1,194 @@
+package com.klsbeauty.app.ai
+
+import android.content.Context
+import com.google.gson.JsonArray
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.net.HttpURLConnection
+import java.net.URL
+
+/** Un mensaje de la conversación, en un formato propio que cada motor traduce al suyo. */
+data class Msg(
+    val rol: String,                       // "user", "assistant" o "tool"
+    val texto: String = "",
+    val llamadas: List<Llamada> = emptyList(),
+    val idLlamada: String? = null
+)
+
+data class Llamada(val id: String, val nombre: String, val args: JsonObject)
+data class Herramienta(val nombre: String, val descripcion: String, val parametros: JsonObject)
+data class Respuesta(val texto: String, val llamadas: List<Llamada>)
+
+class IaError(msg: String) : Exception(msg)
+
+interface Proveedor {
+    val motor: Motor
+    val usaHerramientas: Boolean get() = true
+    suspend fun chat(sistema: String, mensajes: List<Msg>, herramientas: List<Herramienta> = emptyList(), maxTokens: Int = 1024): Respuesta
+}
+
+fun proveedor(ctx: Context, cfg: IaConfig, motor: Motor): Proveedor = when (motor) {
+    Motor.LOCAL -> LocalProveedor(cfg.localUrl, cfg.localToken)
+    Motor.CLAUDE -> ClaudeProveedor(cfg.claudeKey, cfg.claudeModelo)
+    Motor.NANO -> NanoProveedor(ctx)
+}
+
+internal suspend fun postJson(url: String, cuerpo: JsonObject, cabeceras: Map<String, String>, tiempo: Int = 180_000): Pair<Int, JsonObject> =
+    withContext(Dispatchers.IO) {
+        val c = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"; doOutput = true; connectTimeout = 15_000; readTimeout = tiempo
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            cabeceras.forEach { (k, v) -> setRequestProperty(k, v) }
+        }
+        try {
+            c.outputStream.use { it.write(cuerpo.toString().toByteArray()) }
+            val codigo = c.responseCode
+            val txt = (if (codigo in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: "{}"
+            codigo to (runCatching { JsonParser.parseString(txt).asJsonObject }.getOrElse { JsonObject().apply { addProperty("error", txt.take(300)) } })
+        } catch (e: java.io.IOException) {
+            throw IaError("Sin conexión: ${e.message ?: "no se pudo conectar"}")
+        } finally { c.disconnect() }
+    }
+
+private fun mensajeError(j: JsonObject): String =
+    j.get("error")?.let { if (it.isJsonObject) it.asJsonObject.get("message")?.asString else it.asString } ?: j.toString().take(200)
+
+/** Claude (API de Anthropic). */
+class ClaudeProveedor(private val key: String, private val modelo: String) : Proveedor {
+    override val motor = Motor.CLAUDE
+
+    override suspend fun chat(sistema: String, mensajes: List<Msg>, herramientas: List<Herramienta>, maxTokens: Int): Respuesta {
+        if (key.isBlank()) throw IaError("Falta conectar Claude en Ajustes → Inteligencia artificial")
+        val msgs = JsonArray()
+        var resultados: JsonArray? = null
+        fun cerrarResultados() { resultados?.let { r -> msgs.add(JsonObject().apply { addProperty("role", "user"); add("content", r) }) }; resultados = null }
+        for (m in mensajes) {
+            when (m.rol) {
+                "tool" -> {
+                    if (resultados == null) resultados = JsonArray()
+                    resultados!!.add(JsonObject().apply { addProperty("type", "tool_result"); addProperty("tool_use_id", m.idLlamada); addProperty("content", m.texto) })
+                }
+                "assistant" -> {
+                    cerrarResultados()
+                    val contenido = JsonArray()
+                    if (m.texto.isNotBlank()) contenido.add(JsonObject().apply { addProperty("type", "text"); addProperty("text", m.texto) })
+                    m.llamadas.forEach { l -> contenido.add(JsonObject().apply { addProperty("type", "tool_use"); addProperty("id", l.id); addProperty("name", l.nombre); add("input", l.args) }) }
+                    msgs.add(JsonObject().apply { addProperty("role", "assistant"); add("content", contenido) })
+                }
+                else -> { cerrarResultados(); msgs.add(JsonObject().apply { addProperty("role", "user"); addProperty("content", m.texto) }) }
+            }
+        }
+        cerrarResultados()
+        val cuerpo = JsonObject().apply {
+            addProperty("model", modelo); addProperty("max_tokens", maxTokens); addProperty("system", sistema); add("messages", msgs)
+            if (herramientas.isNotEmpty()) add("tools", JsonArray().apply {
+                herramientas.forEach { h -> add(JsonObject().apply { addProperty("name", h.nombre); addProperty("description", h.descripcion); add("input_schema", h.parametros) }) }
+            })
+        }
+        val (codigo, r) = postJson("https://api.anthropic.com/v1/messages", cuerpo,
+            mapOf("x-api-key" to key, "anthropic-version" to "2023-06-01"))
+        if (codigo == 401) throw IaError("Claude rechazó la llave. Revísala en Ajustes → Inteligencia artificial.")
+        if (codigo == 402 || (codigo == 400 && mensajeError(r).contains("credit", true))) throw IaError("Tu cuenta de Claude no tiene saldo. Recárgala en la consola de Claude.")
+        if (codigo !in 200..299) throw IaError("Claude respondió $codigo: ${mensajeError(r)}")
+        val texto = StringBuilder(); val llamadas = mutableListOf<Llamada>()
+        r.getAsJsonArray("content")?.forEach { b ->
+            val o = b.asJsonObject
+            when (o.get("type")?.asString) {
+                "text" -> texto.append(o.get("text").asString)
+                "tool_use" -> llamadas += Llamada(o.get("id").asString, o.get("name").asString, o.getAsJsonObject("input") ?: JsonObject())
+            }
+        }
+        return Respuesta(texto.toString().trim(), llamadas)
+    }
+}
+
+/** Estación de IA en la PC (llama.cpp, formato compatible con OpenAI). */
+class LocalProveedor(private val url: String, private val token: String) : Proveedor {
+    override val motor = Motor.LOCAL
+
+    override suspend fun chat(sistema: String, mensajes: List<Msg>, herramientas: List<Herramienta>, maxTokens: Int): Respuesta {
+        if (url.isBlank() || token.isBlank()) throw IaError("Falta emparejar la PC en Ajustes → Inteligencia artificial")
+        val msgs = JsonArray().apply { add(JsonObject().apply { addProperty("role", "system"); addProperty("content", sistema) }) }
+        for (m in mensajes) msgs.add(JsonObject().apply {
+            when (m.rol) {
+                "tool" -> { addProperty("role", "tool"); addProperty("tool_call_id", m.idLlamada); addProperty("content", m.texto) }
+                "assistant" -> {
+                    addProperty("role", "assistant"); addProperty("content", m.texto)
+                    if (m.llamadas.isNotEmpty()) add("tool_calls", JsonArray().apply {
+                        m.llamadas.forEach { l -> add(JsonObject().apply {
+                            addProperty("id", l.id); addProperty("type", "function")
+                            add("function", JsonObject().apply { addProperty("name", l.nombre); addProperty("arguments", l.args.toString()) })
+                        }) }
+                    })
+                }
+                else -> { addProperty("role", "user"); addProperty("content", m.texto) }
+            }
+        })
+        val cuerpo = JsonObject().apply {
+            add("messages", msgs); addProperty("max_tokens", maxTokens); addProperty("temperature", 0.4)
+            add("chat_template_kwargs", JsonObject().apply { addProperty("enable_thinking", false) })
+            if (herramientas.isNotEmpty()) add("tools", JsonArray().apply {
+                herramientas.forEach { h -> add(JsonObject().apply {
+                    addProperty("type", "function")
+                    add("function", JsonObject().apply { addProperty("name", h.nombre); addProperty("description", h.descripcion); add("parameters", h.parametros) })
+                }) }
+            })
+        }
+        val (codigo, r) = postJson("${url.trimEnd('/')}/v1/chat/completions", cuerpo, mapOf("Authorization" to "Bearer $token"), 300_000)
+        if (codigo == 401) throw IaError("La PC no reconoce este teléfono. Empareja otra vez en Ajustes → Inteligencia artificial.")
+        if (codigo == 503) throw IaError("El modelo de la PC todavía está cargando. Intenta en un momento.")
+        if (codigo !in 200..299) throw IaError("La PC respondió $codigo: ${mensajeError(r)}")
+        val m = r.getAsJsonArray("choices")?.firstOrNull()?.asJsonObject?.getAsJsonObject("message") ?: throw IaError("Respuesta vacía de la PC")
+        val llamadas = m.getAsJsonArray("tool_calls")?.mapIndexed { i, t ->
+            val f = t.asJsonObject.getAsJsonObject("function")
+            Llamada(t.asJsonObject.get("id")?.asString ?: "llamada_$i", f.get("name").asString,
+                runCatching { JsonParser.parseString(f.get("arguments").asString).asJsonObject }.getOrElse { JsonObject() })
+        } ?: emptyList()
+        val texto = m.get("content")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
+        return Respuesta(texto.replace(Regex("(?s)<think>.*?</think>"), "").trim(), llamadas)
+    }
+}
+
+/** Pregunta a la PC si está en línea (no hace falta token). */
+suspend fun infoEstacion(url: String): JsonObject? = withContext(Dispatchers.IO) {
+    runCatching {
+        val c = (URL("${url.trimEnd('/')}/kalesa/info").openConnection() as HttpURLConnection).apply { connectTimeout = 4000; readTimeout = 4000 }
+        c.inputStream.bufferedReader().use { JsonParser.parseString(it.readText()).asJsonObject }
+    }.getOrNull()
+}
+
+/** Empareja con el código de 6 números; devuelve (token, nombre de la PC). */
+suspend fun emparejar(url: String, codigo: String, dispositivo: String): Pair<String, String> {
+    val (c, r) = postJson("${url.trimEnd('/')}/kalesa/emparejar",
+        JsonObject().apply { addProperty("codigo", codigo.filter { it.isDigit() }); addProperty("dispositivo", dispositivo) },
+        emptyMap(), 10_000)
+    if (c != 200) throw IaError(mensajeError(r))
+    return r.get("token").asString to (r.get("nombre")?.asString ?: "PC")
+}
+
+/** Bucle de agente: el modelo pide herramientas, la app las ejecuta y le devuelve los resultados. */
+suspend fun conversar(
+    p: Proveedor, sistema: String, historial: List<Msg>, herramientas: List<Herramienta>,
+    ejecutar: suspend (Llamada) -> String, maxPasos: Int = 6
+): Pair<String, List<Msg>> {
+    val msgs = historial.toMutableList()
+    repeat(maxPasos) {
+        val r = p.chat(sistema, msgs, if (p.usaHerramientas) herramientas else emptyList())
+        msgs += Msg("assistant", r.texto, r.llamadas)
+        if (r.llamadas.isEmpty()) return r.texto to msgs
+        for (l in r.llamadas) {
+            val salida = runCatching { ejecutar(l) }.getOrElse { "Error: ${it.message}" }
+            msgs += Msg("tool", salida, idLlamada = l.id)
+        }
+    }
+    return "No terminé de procesar el pedido; intenta preguntarlo más simple." to msgs
+}
+
+/** Extrae el primer objeto JSON de un texto (los modelos a veces lo rodean de explicaciones). */
+fun extraerJson(texto: String): JsonObject? {
+    val i = texto.indexOf('{'); val f = texto.lastIndexOf('}')
+    if (i < 0 || f <= i) return null
+    return runCatching { JsonParser.parseString(texto.substring(i, f + 1)).asJsonObject }.getOrNull()
+}
