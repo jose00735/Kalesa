@@ -209,7 +209,9 @@ data class SolicitudEntity(
     val respuesta: String = "",
     val origen: String = "REGLA",
     val clave: String = "",
-    val datos: String = ""
+    val datos: String = "",
+    @androidx.room.ColumnInfo(defaultValue = "OPERACION") val area: String = "OPERACION",
+    @androidx.room.ColumnInfo(defaultValue = "2") val prioridad: Int = 2
 ) {
     companion object {
         const val PENDIENTE = "PENDIENTE"
@@ -219,5 +221,19 @@ data class SolicitudEntity(
         const val REPORTE = "REPORTE"
         const val TAREA = "TAREA"
         const val CONTACTO = "CONTACTO"
+        const val PREGUNTA = "PREGUNTA"
+        const val PROMO = "PROMO"
     }
 }
+
+/** Bitácora del gerente: lo que decidió, preguntó, aprendió y planeó. Es su memoria entre conversaciones. */
+@Entity(tableName = "gerente_notas", indices = [Index(value = ["at"])])
+data class NotaGerente(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val at: Long = System.currentTimeMillis(),
+    val tipo: String,
+    val area: String = "GENERAL",
+    val texto: String,
+    val vigente: Boolean = true,
+    val solicitudId: Long? = null
+)

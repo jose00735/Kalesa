@@ -25,6 +25,19 @@ enum class ModoIa(val titulo: String, val detalle: String) {
     GERENTE("Gerente automático", "Revisa el negocio varias veces al día y te pide reportes, compras y tareas.")
 }
 
+/** Cuánto encima está el gerente: cuántos pedidos al día y de qué tipo. */
+enum class Intensidad(val titulo: String, val detalle: String, val maxDia: Int, val rutina: Boolean) {
+    LIGERO("Ligero", "Solo lo importante: la cuota, compras urgentes y oportunidades claras. Máximo 3 pedidos al día.", 3, false),
+    EQUILIBRADO("Equilibrado", "Lo importante más el seguimiento de clientas y la agenda. Máximo 6 pedidos al día.", 6, true),
+    DETALLISTA("Detallista", "Revisa todo y pide reportes y rutinas. Máximo 12 pedidos al día.", 12, true)
+}
+
+/** Departamentos que maneja el gerente. */
+enum class Area(val titulo: String) {
+    FINANZAS("Finanzas y cuota"), MARKETING("Mercadeo y promociones"), CLIENTAS("Clientas y fidelidad"),
+    OPERACION("Agenda y operación"), INVENTARIO("Inventario y compras"), EQUIPO("Equipo"), GENERAL("General")
+}
+
 enum class Motor(val titulo: String) { LOCAL("IA local (tu PC)"), CLAUDE("Claude (en la nube)"), NANO("Gemini Nano (en el teléfono)") }
 
 data class IaConfig(
@@ -35,7 +48,11 @@ data class IaConfig(
     val localToken: String = "",
     val localNombre: String = "",
     val claudeModelo: String = MODELOS_CLAUDE.first().first,
-    val claudeKey: String = ""
+    val claudeKey: String = "",
+    val intensidad: Intensidad = Intensidad.EQUILIBRADO,
+    val areas: Set<Area> = Area.entries.toSet(),
+    val topeSemanal: Int = 500_000,
+    val estrategiaSonnet: Boolean = false
 ) {
     val localListo get() = localUrl.isNotBlank() && localToken.isNotBlank()
     val claudeListo get() = claudeKey.isNotBlank()
@@ -62,6 +79,12 @@ class IaStore(private val ctx: Context) {
         val modelo = stringPreferencesKey("claude_modelo")
         val key = stringPreferencesKey("claude_key_cifrada")
         val tel = stringPreferencesKey("marca_whatsapp")
+        val intensidad = stringPreferencesKey("intensidad")
+        val areas = stringPreferencesKey("areas")
+        val tope = androidx.datastore.preferences.core.intPreferencesKey("tope_semanal")
+        val sonnet = androidx.datastore.preferences.core.booleanPreferencesKey("estrategia_sonnet")
+        val usoSemana = stringPreferencesKey("uso_semana")
+        val usoTokens = androidx.datastore.preferences.core.longPreferencesKey("uso_tokens")
         val ig = stringPreferencesKey("marca_instagram")
     }
 
@@ -72,7 +95,11 @@ class IaStore(private val ctx: Context) {
             anuncios = p[K.anuncios]?.let { runCatching { Motor.valueOf(it) }.getOrNull() } ?: Motor.NANO,
             localUrl = p[K.url] ?: "", localToken = p[K.token]?.let { Boveda.abrir(it) } ?: "",
             localNombre = p[K.nombre] ?: "", claudeModelo = p[K.modelo] ?: MODELOS_CLAUDE.first().first,
-            claudeKey = p[K.key]?.let { Boveda.abrir(it) } ?: ""
+            claudeKey = p[K.key]?.let { Boveda.abrir(it) } ?: "",
+            intensidad = p[K.intensidad]?.let { runCatching { Intensidad.valueOf(it) }.getOrNull() } ?: Intensidad.EQUILIBRADO,
+            areas = p[K.areas]?.split(",")?.mapNotNull { n -> Area.entries.firstOrNull { it.name == n } }?.toSet() ?: Area.entries.toSet(),
+            topeSemanal = p[K.tope] ?: 500_000,
+            estrategiaSonnet = p[K.sonnet] ?: false
         )
     }
 
@@ -87,6 +114,21 @@ class IaStore(private val ctx: Context) {
     suspend fun claude(key: String, modelo: String) = ctx.iaStore.edit { it[K.key] = Boveda.cerrar(key); it[K.modelo] = modelo }
     suspend fun claudeModelo(modelo: String) = ctx.iaStore.edit { it[K.modelo] = modelo }
     suspend fun olvidarClaude() = ctx.iaStore.edit { it.remove(K.key) }
+
+    suspend fun intensidad(i: Intensidad) = ctx.iaStore.edit { it[K.intensidad] = i.name }
+    suspend fun areas(a: Set<Area>) = ctx.iaStore.edit { it[K.areas] = a.joinToString(",") { x -> x.name } }
+    suspend fun tope(t: Int) = ctx.iaStore.edit { it[K.tope] = t }
+    suspend fun estrategiaSonnet(on: Boolean) = ctx.iaStore.edit { it[K.sonnet] = on }
+
+    private fun semana() = java.time.LocalDate.now().let { "${it.get(java.time.temporal.IsoFields.WEEK_BASED_YEAR)}-${it.get(java.time.temporal.IsoFields.WEEK_OF_WEEK_BASED_YEAR)}" }
+
+    /** Tokens de Claude gastados esta semana (la IA local y Gemini Nano no cuentan: son gratis). */
+    val usoSemanal: Flow<Long> = ctx.iaStore.data.map { if (it[K.usoSemana] == semana()) it[K.usoTokens] ?: 0L else 0L }
+    suspend fun sumarUso(tokens: Long) = ctx.iaStore.edit {
+        val s = semana()
+        val previo = if (it[K.usoSemana] == s) it[K.usoTokens] ?: 0L else 0L
+        it[K.usoSemana] = s; it[K.usoTokens] = previo + tokens
+    }
 
     /** WhatsApp e Instagram que salen en los anuncios. */
     val contacto: Flow<Pair<String, String>> = ctx.iaStore.data.map { (it[K.tel] ?: "") to (it[K.ig] ?: "") }

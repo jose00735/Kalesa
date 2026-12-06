@@ -27,7 +27,7 @@ import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 
 /** Datos del negocio para el gerente: solo cifras y primeros nombres, nunca teléfonos ni fichas completas. */
-class Datos(private val c: AppContainer) {
+class Datos(val c: AppContainer) {
     private val repo = c.repo
     private fun nombre(n: String) = n.trim().split(" ").firstOrNull().orEmpty()
     private fun rango(d: LocalDate): Pair<Long, Long> {
@@ -130,65 +130,6 @@ class Datos(private val c: AppContainer) {
     }
 }
 
-private fun esquema(vararg props: Pair<String, String>, requeridos: List<String> = props.map { it.first }) = JsonObject().apply {
-    addProperty("type", "object")
-    add("properties", JsonObject().apply { props.forEach { (k, d) -> add(k, JsonObject().apply { addProperty("type", "string"); addProperty("description", d) }) } })
-    add("required", JsonArray().apply { requeridos.forEach { add(it) } })
-}
-
-val HERRAMIENTAS_GERENTE = listOf(
-    Herramienta("resumen_hoy", "Ventas registradas hoy, citas de hoy por estado y solicitudes pendientes.", esquema()),
-    Herramienta("resumen_mes", "Ventas, utilidad, meta, punto de equilibrio, margen y ocupación del mes actual.", esquema()),
-    Herramienta("inventario_alertas", "Productos por pedir, agotados o por vencer, con cantidad sugerida y costo.", esquema()),
-    Herramienta("clientas_en_riesgo", "Clientas que no han vuelto a tiempo (solo primer nombre).", esquema()),
-    Herramienta("proximas_citas", "Citas de los próximos 7 días.", esquema()),
-    Herramienta("servicios", "Servicios activos con precio, costo de materiales y ganancia por hora.", esquema()),
-    Herramienta("crear_solicitud",
-        "Le asigna una tarea a la administradora. Úsala para pedir compras, reportes, contactar clientas o tareas concretas. No dupliques solicitudes pendientes.",
-        esquema(
-            "tipo" to "COMPRA, REPORTE, TAREA o CONTACTO",
-            "titulo" to "Orden corta y concreta, en imperativo",
-            "detalle" to "Qué hacer exactamente y por qué",
-            "vence_horas" to "En cuántas horas debe estar lista (número)",
-            requeridos = listOf("tipo", "titulo", "detalle")
-        ))
-)
-
-val SISTEMA_GERENTE = """
-Eres el gerente de Kalesa Belleza Integral, un salón de uñas, color y belleza integral en Santa Marta (Colombia).
-La administradora trabaja contigo: tú revisas los números y le pides trabajo concreto; ella lo hace y te reporta.
-Reglas:
-- Habla en español de Colombia, cálido pero directo. Respuestas cortas (máximo 6 líneas) salvo que te pidan detalle.
-- Usa las herramientas para consultar datos antes de afirmar cifras. Nunca inventes números.
-- Montos en pesos colombianos con punto de miles (ej: $ 45.000).
-- Cuando algo requiera acción, crea una solicitud con crear_solicitud en vez de solo sugerirlo.
-- No pidas datos personales de clientas; trabaja con primeros nombres.
-- No puedes modificar la base de datos: solo consultar y asignar tareas.
-""".trimIndent()
-
-suspend fun ejecutarHerramienta(c: AppContainer, l: Llamada): String {
-    val d = Datos(c)
-    return when (l.nombre) {
-        "resumen_hoy" -> d.resumenHoy().toString()
-        "resumen_mes" -> d.resumenMes().toString()
-        "inventario_alertas" -> d.inventario().toString()
-        "clientas_en_riesgo" -> d.clientasEnRiesgo().toString()
-        "proximas_citas" -> d.proximasCitas().toString()
-        "servicios" -> d.servicios().toString()
-        "crear_solicitud" -> {
-            val tipo = l.args.get("tipo")?.asString?.uppercase()?.takeIf { it in setOf("COMPRA", "REPORTE", "TAREA", "CONTACTO") } ?: "TAREA"
-            val titulo = l.args.get("titulo")?.asString?.take(120) ?: return "Falta el título"
-            val horas = l.args.get("vence_horas")?.asString?.toDoubleOrNull()
-            val id = c.repo.solicitudes.upsert(SolicitudEntity(
-                tipo = tipo, titulo = titulo, detalle = l.args.get("detalle")?.asString?.take(600).orEmpty(), origen = "IA",
-                vence = horas?.let { System.currentTimeMillis() + (it * 3_600_000).toLong() }
-            ))
-            "Solicitud #$id creada"
-        }
-        else -> "Herramienta desconocida"
-    }
-}
-
 /** Reglas fijas: generan solicitudes aunque no haya IA disponible. Cada una lleva una clave para no repetirse. */
 object Reglas {
     enum class Momento { MANANA, MEDIODIA, CIERRE }
@@ -203,11 +144,17 @@ object Reglas {
     suspend fun generar(c: AppContainer, m: Momento, hoy: LocalDate = LocalDate.now()): List<SolicitudEntity> {
         val repo = c.repo
         val s = repo.settings.current()
+        val cfg = c.ia.actual()
         val nuevas = mutableListOf<SolicitudEntity>()
-        suspend fun agregar(clave: String, e: SolicitudEntity) {
+        var cupo = cupoHoy(c, cfg)
+        /** Respeta las áreas encendidas, la intensidad y el cupo diario (lo urgente, prioridad 1, siempre entra). */
+        suspend fun agregar(clave: String, e: SolicitudEntity, area: Area, prioridad: Int = 2, rutina: Boolean = false) {
+            if (area !in cfg.areas) return
+            if (rutina && !cfg.intensidad.rutina) return
+            if (cupo <= 0 && prioridad > 1) return
             if (repo.solicitudes.existe(clave) == 0) {
-                val conClave = e.copy(clave = clave)
-                repo.solicitudes.upsert(conClave); nuevas += conClave
+                val conClave = e.copy(clave = clave, area = area.name, prioridad = prioridad)
+                repo.solicitudes.upsert(conClave); nuevas += conClave; cupo--
             }
         }
         val z = ZoneId.systemDefault()
@@ -219,11 +166,11 @@ object Reglas {
                 val porConfirmar = citasHoy.count { it.status == Estado.PENDIENTE }
                 if (porConfirmar > 0) agregar("confirmar-$hoy", SolicitudEntity(tipo = SolicitudEntity.TAREA,
                     titulo = "Confirma $porConfirmar ${if (porConfirmar == 1) "cita" else "citas"} de hoy",
-                    detalle = "Escríbeles por WhatsApp desde la Agenda (botón Recordar) y márcalas como confirmadas.", vence = desde + 12 * 3_600_000L))
+                    detalle = "Escríbeles por WhatsApp desde la Agenda (botón Recordar) y márcalas como confirmadas.", vence = desde + 12 * 3_600_000L), Area.OPERACION, 1)
                 Metrics.birthdays(repo.clients.list(), 0, hoy).forEach { (_, cl) ->
                     agregar("cumple-${cl.id}-$hoy", SolicitudEntity(tipo = SolicitudEntity.CONTACTO,
                         titulo = "Felicita a ${cl.name.split(" ").first()} por su cumpleaños 🎂",
-                        detalle = "Ofrécele el diseño de regalo y el 10 % de esta semana.", datos = JsonObject().apply { addProperty("clientId", cl.id) }.toString(), vence = finDia))
+                        detalle = "Ofrécele el diseño de regalo y el 10 % de esta semana.", datos = JsonObject().apply { addProperty("clientId", cl.id) }.toString(), vence = finDia), Area.CLIENTAS, 2)
                 }
             }
             Momento.MEDIODIA -> {
@@ -240,28 +187,30 @@ object Reglas {
                     agregar("compra-$semana-${pedir.map { it.id }.sorted().joinToString(".")}", SolicitudEntity(tipo = SolicitudEntity.COMPRA,
                         titulo = "Compra ${pedir.size} ${if (pedir.size == 1) "producto" else "productos"} (≈ ${Fmt.money(total)})",
                         detalle = pedir.joinToString("\n") { "• ${it.name}: ${Fmt.num(Metrics.suggestedOrder(it), 1)} ${it.unit}" },
-                        datos = JsonObject().apply { add("items", items) }.toString(), vence = desde + 3 * 86_400_000L))
+                        datos = JsonObject().apply { add("items", items) }.toString(), vence = desde + 3 * 86_400_000L),
+                        Area.INVENTARIO, if (pedir.any { Metrics.stockStatus(it) == StockStatus.AGOTADO }) 1 else 2)
                 }
                 val riesgo = Metrics.clientStats(repo.clients.list(), repo.visits.list(), s, hoy).filter { it.status == ClientStatus.RIESGO }
-                    .sortedByDescending { it.total }.take(3)
+                    .sortedByDescending { it.total }.take(if (cfg.intensidad == Intensidad.LIGERO) 1 else 3)
                 riesgo.forEach { st ->
                     agregar("riesgo-${st.client.id}-${hoy.with(DayOfWeek.MONDAY)}", SolicitudEntity(tipo = SolicitudEntity.CONTACTO,
                         titulo = "Escríbele a ${st.client.name.split(" ").first()}: lleva ${st.daysSince} días sin venir",
                         detalle = "Suele volver cada ${st.frequencyDays.toLong()} días. Ofrécele un espacio esta semana.",
-                        datos = JsonObject().apply { addProperty("clientId", st.client.id) }.toString(), vence = desde + 2 * 86_400_000L))
+                        datos = JsonObject().apply { addProperty("clientId", st.client.id) }.toString(), vence = desde + 2 * 86_400_000L), Area.CLIENTAS, 2)
                 }
             }
             Momento.CIERRE -> {
                 agregar("reporte-$hoy", SolicitudEntity(tipo = SolicitudEntity.REPORTE, titulo = "Reporta el día",
-                    detalle = "¿Cuántos servicios hiciste hoy y cuánto dinero entró? Lo comparo con las ventas registradas.", vence = finDia + 10 * 3_600_000L))
+                    detalle = "¿Cuántos servicios hiciste hoy y cuánto dinero entró? Lo comparo con las ventas registradas.", vence = finDia + 10 * 3_600_000L),
+                    Area.FINANZAS, 2, rutina = true)
                 val abiertas = citasHoy.count { it.startMillis < System.currentTimeMillis() && it.status in listOf(Estado.PENDIENTE, Estado.CONFIRMADA) }
                 if (abiertas > 0) agregar("cerrar-$hoy", SolicitudEntity(tipo = SolicitudEntity.TAREA,
                     titulo = "Cierra $abiertas ${if (abiertas == 1) "cita" else "citas"} de hoy",
-                    detalle = "Márcalas como completadas (registra la venta) o como «No asistió».", vence = finDia))
+                    detalle = "Márcalas como completadas (registra la venta) o como «No asistió».", vence = finDia), Area.OPERACION, 1)
                 if (hoy.dayOfWeek == DayOfWeek.SATURDAY) agregar("conteo-$hoy", SolicitudEntity(tipo = SolicitudEntity.TAREA,
-                    titulo = "Conteo rápido de inventario", detalle = "Revisa los productos y corrige el stock con los botones − y +."))
+                    titulo = "Conteo rápido de inventario", detalle = "Revisa los productos y corrige el stock con los botones − y +."), Area.INVENTARIO, 3, rutina = true)
                 if (hoy.plusDays(1).dayOfMonth == 1) agregar("pdf-${YearMonth.from(hoy)}", SolicitudEntity(tipo = SolicitudEntity.TAREA,
-                    titulo = "Genera el cierre del mes en PDF", detalle = "Reportes PDF → Generar cierre. Revísalo antes de pagarte el sueldo."))
+                    titulo = "Genera el cierre del mes en PDF", detalle = "Reportes PDF → Generar cierre. Revísalo antes de pagarte el sueldo."), Area.FINANZAS, 2)
             }
         }
         return nuevas
@@ -281,7 +230,7 @@ suspend fun revisarReporte(c: AppContainer, servicios: Int, caja: Long, dia: Loc
     return "No cuadra: " + partes.joinToString(" ")
 }
 
-/** Cada hora mira si toca revisar (mañana, mediodía o cierre) y avisa de lo nuevo. */
+/** Cada hora mira si toca revisar (mañana, mediodía o cierre): reglas fijas, ronda de la IA y plan semanal los lunes. */
 class GerenteWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
     override suspend fun doWork(): Result {
         val c = (applicationContext as KlsApp).container
@@ -289,17 +238,21 @@ class GerenteWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
         if (cfg.modo != ModoIa.GERENTE) return Result.success()
         val m = Reglas.momento() ?: return Result.success()
         val nuevas = Reglas.generar(c, m)
-        if (nuevas.isEmpty()) return Result.success()
-        val lista = nuevas.joinToString("\n") { "• ${it.titulo}" }
-        var texto = lista
-        if (cfg.listo(cfg.gerente)) {
-            runCatching {
-                val p = proveedor(applicationContext, cfg, cfg.gerente)
-                p.chat(SISTEMA_GERENTE + "\nEscribe un aviso de máximo 3 líneas para el celular, sin saludos largos.",
-                    listOf(Msg("user", "Acabo de asignarle estas tareas a la administradora:\n$lista\nEscribe el aviso.")), maxTokens = 200).texto
-            }.getOrNull()?.takeIf { it.isNotBlank() }?.let { texto = it + "\n\n" + lista }
+        val lineas = mutableListOf<String>()
+        val prefs = applicationContext.getSharedPreferences("gerente", Context.MODE_PRIVATE)
+        val hoy = LocalDate.now().toString()
+        var titulo = "El gerente te pide"
+        if (m == Reglas.Momento.MANANA && prefs.getString("ronda", "") != hoy) {
+            prefs.edit().putString("ronda", hoy).apply()
+            if (Area.FINANZAS in cfg.areas) lineas += "🎯 " + calcularCuota(c).frase()
+            val semanal = LocalDate.now().dayOfWeek == DayOfWeek.MONDAY
+            runCatching { rondaGerente(applicationContext, c, semanal) }.getOrNull()?.takeIf { it.isNotBlank() }?.let {
+                lineas += it; titulo = if (semanal) "Plan de la semana" else "Buenos días, habla el gerente"
+            }
         }
-        Notifications.post(applicationContext, 300, Notifications.CH_AVISOS, "El gerente te pide", texto)
+        lineas += nuevas.map { "• ${it.titulo}" }
+        if (lineas.isEmpty()) return Result.success()
+        Notifications.post(applicationContext, 300, Notifications.CH_AVISOS, titulo, lineas.joinToString("\n"))
         return Result.success()
     }
 

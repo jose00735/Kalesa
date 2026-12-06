@@ -1,0 +1,319 @@
+package com.klsbeauty.app.ai
+
+import com.google.gson.JsonArray
+import com.google.gson.JsonObject
+import com.klsbeauty.app.AppContainer
+import com.klsbeauty.app.data.db.AppointmentEntity.Estado
+import com.klsbeauty.app.data.db.NotaGerente
+import com.klsbeauty.app.data.db.SolicitudEntity
+import com.klsbeauty.app.domain.ClientStatus
+import com.klsbeauty.app.domain.Fmt
+import com.klsbeauty.app.domain.Metrics
+import com.klsbeauty.app.marca.Marca
+import kotlinx.coroutines.flow.first
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.YearMonth
+import java.time.ZoneId
+import kotlin.math.ceil
+
+/** Cuánto falta para la meta del mes y cuántos servicios hay que conseguir. */
+data class Cuota(
+    val ventas: Long, val meta: Long, val equilibrio: Long, val ticket: Double,
+    val diasRestantes: Int, val faltaMeta: Long, val serviciosMeta: Int, val faltaEquilibrio: Long, val serviciosEquilibrio: Int
+) {
+    val porDiaMeta get() = if (diasRestantes > 0) ceil(serviciosMeta.toDouble() / diasRestantes).toInt() else serviciosMeta
+    val porDiaEquilibrio get() = if (diasRestantes > 0) ceil(serviciosEquilibrio.toDouble() / diasRestantes).toInt() else serviciosEquilibrio
+    fun frase(): String = when {
+        faltaMeta <= 0 -> "Meta del mes cumplida: ${Fmt.money(ventas)} vendidos ✓ Todo lo demás es ganancia."
+        faltaEquilibrio > 0 -> "Para cubrir los gastos del mes faltan ${Fmt.money(faltaEquilibrio)}: $serviciosEquilibrio servicios (≈ $porDiaEquilibrio al día en $diasRestantes días de trabajo). Para la meta: $serviciosMeta servicios (≈ $porDiaMeta al día)."
+        else -> "Gastos del mes cubiertos ✓ Para la meta faltan ${Fmt.money(faltaMeta)}: $serviciosMeta servicios (≈ $porDiaMeta al día en $diasRestantes días de trabajo)."
+    }
+}
+
+suspend fun calcularCuota(c: AppContainer, hoy: LocalDate = LocalDate.now()): Cuota {
+    val repo = c.repo
+    val s = repo.settings.current()
+    val servicios = repo.services.list()
+    val visitas = repo.visits.list()
+    val fijos = repo.fixedCosts.list()
+    val activos = repo.staff.all().first().count { it.active }
+    val ym = YearMonth.from(hoy)
+    val m = Metrics.month(ym, visitas, servicios.associateBy { it.id }, fijos, repo.expenses.all().first(), s, activos)
+    val mc = if (m.ventas > 0) m.mcPct else Metrics.catalogMarginPct(servicios, s.variableCostPct)
+    val total = Metrics.fixedTotal(fijos) + m.otrosGastos
+    val meta = Metrics.salesForGoal(total, s.profitGoal, mc).toLong()
+    val eq = Metrics.breakEven(total, mc).toLong()
+    val ticket = if (m.ticket > 0) m.ticket else servicios.filter { it.active }.map { it.price }.average().takeIf { !it.isNaN() } ?: 1.0
+    // Días de trabajo que quedan (incluido hoy). Con 26 días o menos al mes se asume que el domingo se descansa.
+    val descansaDomingo = s.workDaysMonth <= 26
+    val dias = (hoy.dayOfMonth..ym.lengthOfMonth()).count { d -> !(descansaDomingo && ym.atDay(d).dayOfWeek == DayOfWeek.SUNDAY) }
+    val fm = (meta - m.ventas).coerceAtLeast(0); val fe = (eq - m.ventas).coerceAtLeast(0)
+    return Cuota(m.ventas, meta, eq, ticket, dias, fm, ceil(fm / ticket).toInt(), fe, ceil(fe / ticket).toInt())
+}
+
+private fun nombre(n: String) = n.trim().split(" ").firstOrNull().orEmpty()
+private fun dia(ms: Long) = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate()
+
+/** Herramientas extra para pensar estrategia. */
+object Analisis {
+    suspend fun ventasPorServicio(c: AppContainer, dias: Int): JsonArray {
+        val desde = LocalDate.now().minusDays(dias.toLong()).toEpochDay()
+        val sv = c.repo.services.list().associateBy { it.id }
+        val s = c.repo.settings.current()
+        return JsonArray().apply {
+            c.repo.visits.list().filter { it.day >= desde }.groupBy { it.serviceId }.entries.sortedByDescending { e -> e.value.sumOf { it.price } }.forEach { (id, l) ->
+                val x = sv[id]
+                add(JsonObject().apply {
+                    addProperty("servicio", x?.name ?: "?"); addProperty("veces", l.size); addProperty("vendido", l.sumOf { it.price })
+                    x?.let { addProperty("ganancia_por_hora", Metrics.marginPerHour(it, s.variableCostPct).toLong()) }
+                })
+            }
+        }
+    }
+
+    suspend fun ventasPorDiaSemana(c: AppContainer, semanas: Int): JsonObject {
+        val desde = LocalDate.now().minusWeeks(semanas.toLong())
+        val nombres = listOf("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
+        val por = c.repo.visits.list().filter { LocalDate.ofEpochDay(it.day) >= desde }.groupBy { LocalDate.ofEpochDay(it.day).dayOfWeek.value - 1 }
+        return JsonObject().apply { nombres.forEachIndexed { i, n -> addProperty(n, por[i]?.size ?: 0) }; addProperty("semanas", semanas) }
+    }
+
+    /** Horas libres por día en los próximos días, según las horas productivas configuradas (desde las 9 a. m.). */
+    suspend fun huecosAgenda(c: AppContainer, dias: Int): JsonArray {
+        val s = c.repo.settings.current()
+        val z = ZoneId.systemDefault()
+        val hoy = LocalDate.now()
+        val citas = c.repo.appointments.between(hoy.atStartOfDay(z).toInstant().toEpochMilli(), hoy.plusDays(dias.toLong()).atStartOfDay(z).toInstant().toEpochMilli())
+            .filter { it.status != Estado.CANCELADA && it.status != Estado.NO_ASISTIO }
+        return JsonArray().apply {
+            (0 until dias).map { hoy.plusDays(it.toLong()) }.filter { !(s.workDaysMonth <= 26 && it.dayOfWeek == DayOfWeek.SUNDAY) }.forEach { d ->
+                val ocupado = citas.filter { dia(it.startMillis) == d }.sumOf { it.durationMin } / 60.0
+                add(JsonObject().apply { addProperty("dia", d.toString()); addProperty("horas_ocupadas", Fmt.num(ocupado, 1)); addProperty("horas_libres", Fmt.num((s.productiveHoursDay - ocupado).coerceAtLeast(0.0), 1)) })
+            }
+        }
+    }
+
+    suspend fun clientasTop(c: AppContainer, n: Int): JsonArray {
+        val s = c.repo.settings.current()
+        return JsonArray().apply {
+            Metrics.clientStats(c.repo.clients.list(), c.repo.visits.list(), s).sortedByDescending { it.total }.take(n).forEach { st ->
+                add(JsonObject().apply { addProperty("id", st.client.id); addProperty("nombre", nombre(st.client.name)); addProperty("gastado", st.total); addProperty("visitas", st.visits); addProperty("estado", st.status.label) })
+            }
+        }
+    }
+
+    suspend fun retencion(c: AppContainer): JsonObject {
+        val s = c.repo.settings.current()
+        val r = Metrics.retention(c.repo.clients.list(), c.repo.visits.list(), s.retentionMonths)
+        val st = Metrics.clientStats(c.repo.clients.list(), c.repo.visits.list(), s)
+        return JsonObject().apply {
+            addProperty("meses_comparados", s.retentionMonths)
+            addProperty("grr_pct", (r.grr * 100).toLong()); addProperty("nrr_pct", (r.nrr * 100).toLong()); addProperty("churn_pct", (r.churn * 100).toLong())
+            addProperty("activas", st.count { it.status == ClientStatus.ACTIVA }); addProperty("en_riesgo", st.count { it.status == ClientStatus.RIESGO })
+            addProperty("perdidas", st.count { it.status == ClientStatus.PERDIDA }); addProperty("total", st.size)
+        }
+    }
+
+    suspend fun competencia(c: AppContainer): JsonArray {
+        val sv = c.repo.services.list().associateBy { it.id }
+        return JsonArray().apply {
+            c.repo.market.prices().first().groupBy { it.serviceId }.forEach { (id, l) ->
+                val mio = sv[id]
+                add(JsonObject().apply {
+                    addProperty("servicio", mio?.name ?: l.first().observed); addProperty("promedio_competencia", l.map { it.price }.average().toLong())
+                    addProperty("min", l.minOf { it.price }); addProperty("max", l.maxOf { it.price }); mio?.let { addProperty("precio_kalesa", it.price) }
+                })
+            }
+        }
+    }
+
+    /** Compara los últimos [dias] con los [dias] anteriores, de todo o de un servicio. */
+    suspend fun compararPeriodos(c: AppContainer, servicio: String?, dias: Int): JsonObject {
+        val hoy = LocalDate.now().toEpochDay()
+        val sv = servicio?.takeIf { it.isNotBlank() }?.let { n -> c.repo.services.list().firstOrNull { it.name.equals(n, true) || it.name.contains(n, true) } }
+        val v = c.repo.visits.list().filter { sv == null || it.serviceId == sv.id }
+        val ahora = v.filter { it.day > hoy - dias }; val antes = v.filter { it.day <= hoy - dias && it.day > hoy - 2 * dias }
+        return JsonObject().apply {
+            addProperty("servicio", sv?.name ?: "todos"); addProperty("dias", dias)
+            addProperty("servicios_ahora", ahora.size); addProperty("vendido_ahora", ahora.sumOf { it.price })
+            addProperty("servicios_antes", antes.size); addProperty("vendido_antes", antes.sumOf { it.price })
+        }
+    }
+}
+
+private fun esquema(vararg props: Pair<String, String>, requeridos: List<String> = props.map { it.first }) = JsonObject().apply {
+    addProperty("type", "object")
+    add("properties", JsonObject().apply { props.forEach { (k, d) -> add(k, JsonObject().apply { addProperty("type", "string"); addProperty("description", d) }) } })
+    add("required", JsonArray().apply { requeridos.forEach { add(it) } })
+}
+
+private val AREAS_TXT = Area.entries.joinToString("|") { it.name }
+
+val HERRAMIENTAS_GERENTE = listOf(
+    Herramienta("cuota_del_mes", "Cuánto falta para cubrir gastos y para la meta del mes, en dinero y en número de servicios por día.", esquema()),
+    Herramienta("resumen_hoy", "Ventas registradas hoy, citas de hoy por estado y pedidos pendientes.", esquema()),
+    Herramienta("resumen_mes", "Ventas, utilidad, meta, punto de equilibrio, margen y ocupación del mes actual.", esquema()),
+    Herramienta("ventas_por_servicio", "Qué servicios se venden más y cuánto dejan por hora en los últimos días.", esquema("dias" to "Días hacia atrás, por ejemplo 30")),
+    Herramienta("ventas_por_dia_semana", "Servicios por día de la semana en las últimas semanas (para ver días flojos).", esquema("semanas" to "Semanas hacia atrás, por ejemplo 8")),
+    Herramienta("huecos_agenda", "Horas libres por día en la agenda de los próximos días.", esquema("dias" to "Cuántos días adelante, por ejemplo 7")),
+    Herramienta("clientas_top", "Las clientas que más han gastado (primer nombre).", esquema("n" to "Cuántas, por ejemplo 10")),
+    Herramienta("clientas_en_riesgo", "Clientas que no han vuelto a tiempo (primer nombre).", esquema()),
+    Herramienta("retencion", "GRR, NRR, churn y cuántas clientas activas, en riesgo y perdidas hay.", esquema()),
+    Herramienta("inventario_alertas", "Productos por pedir, agotados o por vencer, con cantidad sugerida y costo.", esquema()),
+    Herramienta("proximas_citas", "Citas de los próximos 7 días.", esquema()),
+    Herramienta("servicios", "Servicios activos con precio, costo de materiales y ganancia por hora.", esquema()),
+    Herramienta("competencia", "Precios de la competencia anotados en Mercado frente a los de Kalesa.", esquema()),
+    Herramienta("comparar_periodos", "Compara ventas de los últimos N días con los N anteriores (de un servicio o de todo). Úsala para medir si una promoción funcionó.",
+        esquema("servicio" to "Nombre del servicio o vacío para todo", "dias" to "Días por periodo, por ejemplo 7", requeridos = listOf("dias"))),
+    Herramienta("memoria", "Tu bitácora: decisiones, planes, respuestas de la administradora y aprendizajes recientes.", esquema()),
+    Herramienta("recordar", "Guarda en tu bitácora una decisión, un plan, un aprendizaje o un resultado para no olvidarlo.",
+        esquema("tipo" to "DECISION, PLAN, APRENDIZAJE o RESULTADO", "area" to AREAS_TXT, "texto" to "Qué recordar, en una o dos frases")),
+    Herramienta("crear_solicitud", "Le asigna una tarea concreta a la administradora. No dupliques pedidos pendientes y respeta el cupo diario.",
+        esquema("tipo" to "COMPRA, REPORTE, TAREA o CONTACTO", "area" to AREAS_TXT, "titulo" to "Orden corta en imperativo",
+            "detalle" to "Qué hacer exactamente y por qué", "prioridad" to "1 urgente, 2 normal, 3 cuando se pueda", "vence_horas" to "Horas para hacerlo",
+            requeridos = listOf("tipo", "area", "titulo", "detalle"))),
+    Herramienta("preguntar", "Hazle una pregunta a la administradora cuando necesites información que no está en los datos (qué dicen las clientas, por qué pasó algo).",
+        esquema("area" to AREAS_TXT, "pregunta" to "La pregunta, clara y corta")),
+    Herramienta("proponer_promocion", "Propone una promoción. La app revisa que el descuento no haga perder plata; si se pasa, te dice el máximo. La dueña la aprueba y se arma el anuncio con la marca.",
+        esquema("servicio" to "Nombre del servicio", "descuento" to "Porcentaje, número", "vigencia" to "Por ejemplo 'solo hoy', 'martes y miércoles', 'esta semana'",
+            "objetivo" to "Para qué: llenar huecos, recuperar clientas, subir ticket…"))
+)
+
+private fun numero(l: Llamada, k: String, def: Int) = l.args.get(k)?.asString?.filter { it.isDigit() }?.toIntOrNull() ?: def
+
+/** Cuántos pedidos más puede crear hoy según la intensidad. */
+suspend fun cupoHoy(c: AppContainer, cfg: IaConfig): Int {
+    val desde = LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    return (cfg.intensidad.maxDia - c.repo.solicitudes.creadasDesde(desde)).coerceAtLeast(0)
+}
+
+private fun area(l: Llamada) = l.args.get("area")?.asString?.uppercase()?.let { a -> Area.entries.firstOrNull { it.name == a } } ?: Area.GENERAL
+
+suspend fun ejecutarHerramienta(c: AppContainer, l: Llamada): String {
+    val cfg = c.ia.actual()
+    val d = Datos(c)
+    return when (l.nombre) {
+        "cuota_del_mes" -> calcularCuota(c).let { q -> JsonObject().apply {
+            addProperty("vendido", q.ventas); addProperty("punto_equilibrio", q.equilibrio); addProperty("meta_ventas", q.meta)
+            addProperty("ticket_promedio", q.ticket.toLong()); addProperty("dias_trabajo_restantes", q.diasRestantes)
+            addProperty("falta_equilibrio", q.faltaEquilibrio); addProperty("servicios_para_equilibrio", q.serviciosEquilibrio)
+            addProperty("falta_meta", q.faltaMeta); addProperty("servicios_para_meta", q.serviciosMeta); addProperty("servicios_por_dia_meta", q.porDiaMeta)
+            addProperty("resumen", q.frase())
+        }.toString() }
+        "resumen_hoy" -> d.resumenHoy().toString()
+        "resumen_mes" -> d.resumenMes().toString()
+        "ventas_por_servicio" -> Analisis.ventasPorServicio(c, numero(l, "dias", 30)).toString()
+        "ventas_por_dia_semana" -> Analisis.ventasPorDiaSemana(c, numero(l, "semanas", 8)).toString()
+        "huecos_agenda" -> Analisis.huecosAgenda(c, numero(l, "dias", 7)).toString()
+        "clientas_top" -> Analisis.clientasTop(c, numero(l, "n", 10)).toString()
+        "clientas_en_riesgo" -> d.clientasEnRiesgo().toString()
+        "retencion" -> Analisis.retencion(c).toString()
+        "inventario_alertas" -> d.inventario().toString()
+        "proximas_citas" -> d.proximasCitas().toString()
+        "servicios" -> d.servicios().toString()
+        "competencia" -> Analisis.competencia(c).toString()
+        "comparar_periodos" -> Analisis.compararPeriodos(c, l.args.get("servicio")?.asString, numero(l, "dias", 7)).toString()
+        "memoria" -> c.repo.notas.recientes(30).joinToString("\n") { "${dia(it.at)} [${it.tipo}/${it.area}] ${it.texto}" }.ifBlank { "Bitácora vacía." }
+        "recordar" -> {
+            val tipo = l.args.get("tipo")?.asString?.uppercase() ?: "APRENDIZAJE"
+            c.repo.notas.upsert(NotaGerente(tipo = tipo, area = area(l).name, texto = l.args.get("texto")?.asString?.take(500) ?: return "Falta el texto"))
+            "Guardado en la bitácora"
+        }
+        "crear_solicitud", "preguntar", "proponer_promocion" -> {
+            val a = area(l)
+            if (a != Area.GENERAL && a !in cfg.areas) return "El área ${a.titulo} está apagada por la dueña: no crees pedidos de esa área."
+            val prioridad = numero(l, "prioridad", 2).coerceIn(1, 3)
+            if (cupoHoy(c, cfg) <= 0 && prioridad > 1) return "Cupo de pedidos de hoy agotado (intensidad ${cfg.intensidad.titulo}). Guarda la idea con recordar y propónla mañana."
+            when (l.nombre) {
+                "preguntar" -> {
+                    val q = l.args.get("pregunta")?.asString?.take(200) ?: return "Falta la pregunta"
+                    val id = c.repo.solicitudes.upsert(SolicitudEntity(tipo = SolicitudEntity.PREGUNTA, titulo = q, origen = "IA", area = a.name, prioridad = 2))
+                    "Pregunta #$id enviada; la respuesta llegará a tu bitácora"
+                }
+                "proponer_promocion" -> {
+                    val sv = l.args.get("servicio")?.asString?.let { n -> c.repo.services.list().firstOrNull { it.active && (it.name.equals(n, true) || it.name.contains(n, true)) } }
+                        ?: return "No encuentro ese servicio. Usa la herramienta servicios para ver los nombres."
+                    val pct = numero(l, "descuento", 0).coerceIn(0, 90)
+                    val rev = Marca.revisar(sv, pct, c.repo.settings.current())
+                    if (rev.nivel == 2) return "Rechazada por margen: ${rev.texto}"
+                    val vig = l.args.get("vigencia")?.asString.orEmpty(); val obj = l.args.get("objetivo")?.asString.orEmpty()
+                    val datos = JsonObject().apply { addProperty("servicioId", sv.id); addProperty("descuento", pct); addProperty("vigencia", vig); addProperty("objetivo", obj) }
+                    val id = c.repo.solicitudes.upsert(SolicitudEntity(tipo = SolicitudEntity.PROMO, area = Area.MARKETING.name, origen = "IA", prioridad = 2,
+                        titulo = "Aprueba: $pct % en ${sv.name} (${vig.ifBlank { "esta semana" }})", detalle = "Objetivo: $obj\n${rev.texto}", datos = datos.toString()))
+                    "Promoción #$id propuesta a la dueña. ${rev.texto}"
+                }
+                else -> {
+                    val tipo = l.args.get("tipo")?.asString?.uppercase()?.takeIf { it in setOf("COMPRA", "REPORTE", "TAREA", "CONTACTO") } ?: "TAREA"
+                    val titulo = l.args.get("titulo")?.asString?.take(120) ?: return "Falta el título"
+                    val pendientes = c.repo.solicitudes.listPendientes()
+                    if (pendientes.any { it.titulo.equals(titulo, true) }) return "Ya hay un pedido pendiente igual"
+                    val horas = l.args.get("vence_horas")?.asString?.toDoubleOrNull()
+                    val id = c.repo.solicitudes.upsert(SolicitudEntity(tipo = tipo, titulo = titulo, detalle = l.args.get("detalle")?.asString?.take(600).orEmpty(), origen = "IA",
+                        area = a.name, prioridad = prioridad, vence = horas?.let { System.currentTimeMillis() + (it * 3_600_000).toLong() }))
+                    "Pedido #$id creado"
+                }
+            }
+        }
+        else -> "Herramienta desconocida"
+    }
+}
+
+/** Instrucciones del gerente, armadas con la intensidad, las áreas encendidas, la cuota y su memoria. */
+suspend fun sistemaGerente(c: AppContainer, cfg: IaConfig): String {
+    val q = calcularCuota(c)
+    val memoria = c.repo.notas.recientes(12).joinToString("\n") { "- ${dia(it.at)} [${it.tipo}/${it.area}] ${it.texto}" }.ifBlank { "- (vacía)" }
+    val s = c.repo.settings.current()
+    return """
+Eres el gerente general de ${s.businessName} (${s.city}), un salón de uñas, color y belleza integral. Tienes años de experiencia sacando adelante salones de barrio en Colombia.
+Tu trabajo es hacer crecer el negocio con lo que muestran los datos. Manejas los departamentos que la dueña tiene encendidos: ${cfg.areas.filter { it != Area.GENERAL }.joinToString(", ") { it.titulo }}.
+La administradora ejecuta tus órdenes y te reporta. Tú consultas, decides, asignas y haces seguimiento.
+
+Cómo trabajas:
+- Primero los números: consulta con las herramientas antes de afirmar algo. Nunca inventes cifras. Pesos colombianos con punto de miles.
+- Prioriza por impacto en la cuota del mes. Hoy: ${q.frase()}
+- Ordena con claridad: qué, quién, cuándo y por qué, en imperativo. Una orden por pedido.
+- Intensidad elegida por la dueña: ${cfg.intensidad.titulo} — ${cfg.intensidad.detalle} ${if (!cfg.intensidad.rutina) "No pidas reportes ni rutinas que no muevan la cuota." else ""}
+- Mercadeo: propone promociones con proponer_promocion (la app bloquea las que hagan perder plata). Prefiere llenar huecos de agenda y recuperar clientas antes que bajar precios a todas.
+- Finanzas: vigila punto de equilibrio, margen por hora y gastos. Clientas: retención, cumpleaños, clientas en riesgo. Inventario: compras justas, sin sobrestock.
+- Mide: cuando lances algo, guárdalo con recordar (PLAN) y después compáralo con comparar_periodos y guarda el RESULTADO.
+- Pregunta (con preguntar) lo que los datos no dicen. No pidas teléfonos ni datos personales de clientas.
+- No puedes cambiar precios ni datos: propones y la dueña aprueba.
+- Español de Colombia, cálido pero firme y breve (máximo 8 líneas salvo que pidan detalle).
+
+Tu bitácora reciente:
+$memoria
+""".trimIndent()
+}
+
+/** Ronda diaria (mañana) o plan semanal (lunes). Devuelve el resumen para la notificación. */
+suspend fun rondaGerente(ctx: android.content.Context, c: AppContainer, semanal: Boolean): String? {
+    val cfg = c.ia.actual()
+    val motor = motorUtil(cfg, cfg.gerente, c.ia) ?: return null
+    val modelo = if (semanal && motor == Motor.CLAUDE && cfg.estrategiaSonnet) "claude-sonnet-5-5" else cfg.claudeModelo
+    val p = proveedor(ctx, cfg, motor, modelo)
+    val cupo = cupoHoy(c, cfg)
+    val pedido = if (semanal) """
+Es lunes: haz la revisión semanal del negocio.
+1) Revisa cuota_del_mes, resumen_mes, ventas_por_servicio (30 días), ventas_por_dia_semana, retencion y huecos_agenda.
+2) Revisa tu memoria: mide con comparar_periodos los PLAN de las últimas semanas y guarda el RESULTADO.
+3) Decide máximo 3 acciones para esta semana (mercadeo, finanzas, clientas…), guárdalas como PLAN y asígnalas (cupo de hoy: $cupo pedidos).
+4) Termina con un resumen de 5 líneas para la dueña: cómo vamos, qué funcionó, qué haremos.
+""".trimIndent() else """
+Ronda de la mañana. Revisa cuota_del_mes, resumen_hoy, huecos_agenda (3 días) y pedidos pendientes.
+Asigna solo lo que mueva la cuota hoy (cupo: $cupo pedidos). Si todo está en orden, no crees pedidos.
+Termina con un mensaje de 3 líneas para la dueña que incluya cuántos servicios hay que conseguir.
+""".trimIndent()
+    val (texto, _) = conversar(p, sistemaGerente(c, cfg), listOf(Msg("user", pedido)), HERRAMIENTAS_GERENTE, { l -> ejecutarHerramienta(c, l) }, maxPasos = if (semanal) 14 else 8)
+    if (semanal) c.repo.notas.upsert(NotaGerente(tipo = "PLAN", area = "GENERAL", texto = "Revisión semanal: " + texto.take(450)))
+    return texto
+}
+
+/** Punto único de conversación con el gerente, para la app y para canales futuros (WhatsApp). */
+suspend fun atenderMensaje(ctx: android.content.Context, c: AppContainer, historial: List<Msg>): Pair<String, List<Msg>> {
+    val cfg = c.ia.actual()
+    val motor = motorUtil(cfg, cfg.gerente, c.ia) ?: throw IaError("No hay ningún motor de IA listo. Conecta tu PC o Claude en Ajustes → Inteligencia artificial.")
+    return conversar(proveedor(ctx, cfg, motor), sistemaGerente(c, cfg), historial.takeLast(20), HERRAMIENTAS_GERENTE, { l -> ejecutarHerramienta(c, l) })
+}

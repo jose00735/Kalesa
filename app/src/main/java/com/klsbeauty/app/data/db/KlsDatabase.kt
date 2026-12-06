@@ -12,9 +12,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ServiceEntity::class, ClientEntity::class, VisitEntity::class, AppointmentEntity::class,
         ProductEntity::class, FixedCostEntity::class, ExpenseEntity::class, InvestmentEntity::class,
         ChecklistItemEntity::class, MarketPriceEntity::class, LaborRefEntity::class, StaffEntity::class,
-        PhotoEntity::class, ChangeEntity::class, SolicitudEntity::class
+        PhotoEntity::class, ChangeEntity::class, SolicitudEntity::class, NotaGerente::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class KlsDatabase : RoomDatabase() {
@@ -32,6 +32,7 @@ abstract class KlsDatabase : RoomDatabase() {
     abstract fun staff(): StaffDao
     abstract fun visits(): VisitDao
     abstract fun solicitudes(): SolicitudDao
+    abstract fun notas(): NotaDao
 
     companion object {
         const val NAME = "kls_beauty.db"
@@ -55,9 +56,19 @@ abstract class KlsDatabase : RoomDatabase() {
             }
         }
 
+        /** v3 → v4: áreas y prioridad en los pedidos, y la bitácora (memoria) del gerente. */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `solicitudes` ADD COLUMN `area` TEXT NOT NULL DEFAULT 'OPERACION'")
+                db.execSQL("ALTER TABLE `solicitudes` ADD COLUMN `prioridad` INTEGER NOT NULL DEFAULT 2")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `gerente_notas` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `at` INTEGER NOT NULL, `tipo` TEXT NOT NULL, `area` TEXT NOT NULL, `texto` TEXT NOT NULL, `vigente` INTEGER NOT NULL, `solicitudId` INTEGER)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_gerente_notas_at` ON `gerente_notas` (`at`)")
+            }
+        }
+
         fun build(context: Context): KlsDatabase =
             Room.databaseBuilder(context.applicationContext, KlsDatabase::class.java, NAME)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
     }
 }

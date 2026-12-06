@@ -64,6 +64,17 @@ fun IaSettingsScreen(c: AppContainer) {
             ModoIa.entries.forEach { m -> Opcion(m.titulo, m.detalle, cfg.modo == m) { scope.launch { c.ia.modo(m) } } }
         }
 
+        SectionTitle("Cómo trabaja el gerente")
+        KlsCard {
+            Text("Intensidad (qué tanto te pide)", fontWeight = FontWeight.Medium, color = Kls.Azul)
+            Intensidad.entries.forEach { i -> Opcion(i.titulo, i.detalle, cfg.intensidad == i) { scope.launch { c.ia.intensidad(i) } } }
+            HorizontalDivider(color = Kls.Linea, modifier = Modifier.padding(vertical = 6.dp))
+            Text("Departamentos que maneja", fontWeight = FontWeight.Medium, color = Kls.Azul)
+            Area.entries.filter { it != Area.GENERAL }.forEach { a ->
+                ChecklistRow(a.titulo, a in cfg.areas) { on -> scope.launch { c.ia.areas(if (on) cfg.areas + a else cfg.areas - a) } }
+            }
+        }
+
         SectionTitle("Quién hace de gerente")
         KlsCard {
             Opcion(Motor.LOCAL.titulo, if (cfg.localListo) "Emparejada con ${cfg.localNombre}. Gratis y privado; la PC debe estar encendida." else "Usa tu PC con la Estación Kalesa. Gratis y privado.",
@@ -124,6 +135,25 @@ fun IaSettingsScreen(c: AppContainer) {
             } else {
                 Text("Te guío paso a paso: crear la cuenta, recargar saldo y pegar la llave. Toma unos 5 minutos.", color = Kls.Gris, fontSize = 13.sp)
                 Button(onClick = { asistenteClaude = true }, colors = ButtonDefaults.buttonColors(containerColor = Kls.Azul)) { Text("Conectar Claude paso a paso") }
+            }
+        }
+
+        val uso by c.ia.usoSemanal.collectAsState(initial = 0L)
+        SectionTitle("Tope de gasto en la nube")
+        KlsCard {
+            Text("Solo cuenta Claude: la IA de tu PC y Gemini Nano son gratis. Al llegar al tope, el gerente sigue con tu PC o con las reglas fijas.", color = Kls.Gris, fontSize = 13.sp)
+            val opciones = listOf(250_000 to "250 mil tokens por semana", 500_000 to "500 mil tokens por semana (recomendado)", 1_000_000 to "1 millón de tokens por semana", 0 to "Sin tope")
+            SelectField("Tope semanal", opciones.firstOrNull { it.first == cfg.topeSemanal }?.second ?: "${cfg.topeSemanal}", opciones.map { it.second }) { n ->
+                opciones.firstOrNull { it.second == n }?.let { scope.launch { c.ia.tope(it.first) } }
+            }
+            KeyValue("Usado esta semana", "${uso / 1000} mil tokens" + if (cfg.topeSemanal > 0) " de ${cfg.topeSemanal / 1000} mil" else "")
+            if (cfg.topeSemanal > 0) LinearProgressIndicator(progress = { (uso.toFloat() / cfg.topeSemanal).coerceIn(0f, 1f) }, color = if (uso >= cfg.topeSemanal) Kls.NoTexto else Kls.Oro, trackColor = Kls.Arena, modifier = Modifier.fillMaxWidth())
+            if (cfg.claudeListo) Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Usar Claude Sonnet para el plan semanal")
+                    Text("Más criterio para la estrategia del lunes; el día a día sigue con el modelo elegido.", color = Kls.Gris, fontSize = 12.sp)
+                }
+                Switch(checked = cfg.estrategiaSonnet, onCheckedChange = { on -> scope.launch { c.ia.estrategiaSonnet(on) } })
             }
         }
 

@@ -34,7 +34,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-fun EstudioScreen(c: AppContainer, nav: NavHostController) {
+fun EstudioScreen(c: AppContainer, nav: NavHostController, promoId: Long? = null) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val b = rememberBiz(c)
@@ -62,6 +62,22 @@ fun EstudioScreen(c: AppContainer, nav: NavHostController) {
     }
 
     fun revisarDescuento(sv: ServiceEntity?, pct: Int?) { revision = if (sv != null && pct != null && pct > 0) Marca.revisar(sv, pct, b.s) else null }
+
+    // Promoción aprobada desde el Gerente: arma el anuncio con el servicio, el descuento y la vigencia
+    LaunchedEffect(promoId, b.services.size) {
+        val id = promoId ?: return@LaunchedEffect
+        if (b.services.isEmpty()) return@LaunchedEffect
+        val sol = c.repo.solicitudes.get(id) ?: return@LaunchedEffect
+        val j = runCatching { com.google.gson.JsonParser.parseString(sol.datos).asJsonObject }.getOrNull() ?: return@LaunchedEffect
+        val sv = b.services.firstOrNull { it.id == j.get("servicioId")?.asLong } ?: return@LaunchedEffect
+        val pct = j.get("descuento")?.asInt ?: 0
+        val vig = j.get("vigencia")?.asString.orEmpty()
+        pedido = "$pct % en ${sv.name} ${vig}".trim()
+        val r = Marca.plantillaFija(pedido, b.services)
+        pieza = r.pieza.copy(etiqueta = vig.ifBlank { r.pieza.etiqueta }.replaceFirstChar { it.uppercase() }, foto = pieza.foto)
+        caption = r.caption; motorUsado = "Promoción aprobada del Gerente"
+        revisarDescuento(sv, pct)
+    }
 
     suspend fun generarFinal(): android.graphics.Bitmap = withContext(Dispatchers.Default) { lienzo.dibujar(final.first, formato) }
 

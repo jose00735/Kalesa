@@ -316,4 +316,25 @@ interface SolicitudDao {
 
     @Upsert
     suspend fun upsert(e: SolicitudEntity): Long
+
+    @Query("SELECT COUNT(*) FROM solicitudes WHERE creada >= :desde")
+    suspend fun creadasDesde(desde: Long): Int
+
+    @Query("SELECT * FROM solicitudes WHERE id = :id")
+    suspend fun get(id: Long): SolicitudEntity?
+
+    @Query("SELECT * FROM solicitudes WHERE creada >= :desde ORDER BY creada DESC")
+    suspend fun desde(desde: Long): List<SolicitudEntity>
+}
+
+@Dao
+interface NotaDao {
+    @Query("SELECT * FROM gerente_notas WHERE vigente = 1 ORDER BY at DESC LIMIT :n")
+    suspend fun recientes(n: Int): List<NotaGerente>
+
+    @Query("SELECT * FROM gerente_notas ORDER BY at DESC LIMIT 300")
+    fun all(): Flow<List<NotaGerente>>
+
+    @Upsert
+    suspend fun upsert(e: NotaGerente): Long
 }

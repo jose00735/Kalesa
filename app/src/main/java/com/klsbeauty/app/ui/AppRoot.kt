@@ -135,6 +135,9 @@ private fun MainScaffold(c: AppContainer) {
                 }
                 composable("historial/volver") { VolverAtrasScreen(c) }
                 composable("ajustes/ia") { IaSettingsScreen(c) }
+                composable("estudio?promo={promo}", listOf(navArgument("promo") { type = NavType.LongType; defaultValue = 0L })) {
+                    EstudioScreen(c, nav, it.arguments?.getLong("promo")?.takeIf { p -> p > 0 })
+                }
             }
         }
     }
@@ -147,6 +150,7 @@ private fun titleFor(ruta: String) = when {
     ruta.startsWith("clienta/") -> "Ficha de clienta"
     ruta == "historial/volver" -> "Volver atrás"
     ruta == "ajustes/ia" -> "Inteligencia artificial"
+    ruta.startsWith("estudio?") -> "Estudio de marca"
     else -> "Kalesa"
 }
 

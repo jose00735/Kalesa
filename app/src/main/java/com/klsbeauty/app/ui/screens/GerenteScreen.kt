@@ -47,8 +47,9 @@ fun GerenteScreen(c: AppContainer, nav: NavHostController) {
         TabRow(selectedTabIndex = tab, containerColor = Kls.Fondo, contentColor = Kls.Azul) {
             Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Pedidos") })
             Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Conversación") })
+            Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("Bitácora") })
         }
-        if (tab == 0) Solicitudes(c, cfg, nav) else Chat(c, cfg)
+        when (tab) { 0 -> Solicitudes(c, cfg, nav); 1 -> Chat(c, cfg); else -> Bitacora(c) }
     }
 }
 
@@ -59,8 +60,35 @@ private fun Solicitudes(c: AppContainer, cfg: IaConfig, nav: NavHostController) 
     val lista by rememberFlow(emptyList<SolicitudEntity>()) { c.repo.solicitudes.all() }
     var abierta by remember { mutableStateOf<SolicitudEntity?>(null) }
     var revisando by remember { mutableStateOf(false) }
+    val cuota by produceState<Cuota?>(null, lista.size) { value = runCatching { calcularCuota(c) }.getOrNull() }
+    var area by remember { mutableStateOf<String?>(null) }
+    val visibles = lista.filter { area == null || it.area == area }
     LazyColumn(contentPadding = PaddingValues(16.dp, 12.dp, 16.dp, 32.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        cuota?.let { q -> item {
+            KlsCard {
+                Text("CUOTA DEL MES", color = Kls.Gris, fontSize = 10.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                Text(if (q.faltaMeta <= 0) "Meta cumplida ✓" else "${q.serviciosMeta} servicios para la meta", style = MaterialTheme.typography.headlineSmall, color = Kls.Azul)
+                LinearProgressIndicator(progress = { if (q.meta > 0) (q.ventas.toFloat() / q.meta).coerceIn(0f, 1f) else 0f }, color = Kls.Oro, trackColor = Kls.Arena, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
+                Text(q.frase(), color = Kls.Gris, fontSize = 13.sp)
+            }
+        } }
         item {
+            androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                item { FilterChip(selected = area == null, onClick = { area = null }, label = { Text("Todo") }) }
+                items(Area.entries.filter { it in cfg.areas }) { a -> FilterChip(selected = area == a.name, onClick = { area = a.name }, label = { Text(a.titulo) }) }
+            }
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(enabled = !revisando, onClick = {
+                revisando = true
+                scope.launch {
+                    val r = runCatching { rondaGerente(ctx, c, semanal = true) }
+                    revisando = false
+                    r.onSuccess { t -> toast(ctx, if (t == null) "No hay IA lista; solo funcionan las reglas" else "Plan semanal listo: mira Pedidos y Bitácora") }
+                        .onFailure { toast(ctx, it.message ?: "No se pudo") }
+                }
+            }) { Text(if (revisando) "Pensando…" else "Plan de la semana", color = Kls.Azul) }
             OutlinedButton(enabled = !revisando, onClick = {
                 revisando = true
                 scope.launch {
@@ -69,16 +97,21 @@ private fun Solicitudes(c: AppContainer, cfg: IaConfig, nav: NavHostController) 
                     revisando = false
                     toast(ctx, if (n == 0) "Nada nuevo por ahora ✨" else "$n pedidos nuevos")
                 }
-            }) { Text(if (revisando) "Revisando…" else "Revisar el negocio ahora", color = Kls.Azul) }
+            }) { Text(if (revisando) "Revisando…" else "Revisar ahora", color = Kls.Azul) }
+            }
         }
         if (lista.isEmpty()) item { EmptyState("Sin pedidos todavía. En modo Gerente llegan en la mañana, al mediodía y al cierre.") }
-        items(lista, key = { it.id }) { s ->
+        items(visibles, key = { it.id }) { s ->
             val pendiente = s.estado == SolicitudEntity.PENDIENTE
             KlsCard(onClick = { abierta = s }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(s.titulo, Modifier.weight(1f), color = if (pendiente) Kls.Azul else Kls.Gris, style = MaterialTheme.typography.titleMedium)
                     Tag(when (s.estado) { SolicitudEntity.HECHA -> "Hecho"; SolicitudEntity.DESCARTADA -> "Descartado"; else -> tipoTexto(s.tipo) },
                         when (s.estado) { SolicitudEntity.HECHA -> TagKind.OK; SolicitudEntity.DESCARTADA -> TagKind.NEUTRA; else -> TagKind.ALERTA })
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Area.entries.firstOrNull { it.name == s.area }?.let { Tag(it.titulo, TagKind.NUEVA) }
+                    if (s.prioridad == 1 && pendiente) Tag("Urgente", TagKind.NO)
                 }
                 if (s.detalle.isNotBlank()) Text(s.detalle, color = Kls.Gris, fontSize = 13.sp, maxLines = 3)
                 Row {
@@ -92,7 +125,8 @@ private fun Solicitudes(c: AppContainer, cfg: IaConfig, nav: NavHostController) 
     abierta?.let { s -> ResponderDialog(c, cfg, s, nav) { abierta = null } }
 }
 
-private fun tipoTexto(t: String) = when (t) { SolicitudEntity.COMPRA -> "Comprar"; SolicitudEntity.REPORTE -> "Reportar"; SolicitudEntity.CONTACTO -> "Escribir"; else -> "Tarea" }
+private fun tipoTexto(t: String) = when (t) { SolicitudEntity.COMPRA -> "Comprar"; SolicitudEntity.REPORTE -> "Reportar"; SolicitudEntity.CONTACTO -> "Escribir"
+    SolicitudEntity.PREGUNTA -> "Responder"; SolicitudEntity.PROMO -> "Aprobar"; else -> "Tarea" }
 
 @Composable
 private fun ResponderDialog(c: AppContainer, cfg: IaConfig, s: SolicitudEntity, nav: NavHostController, onDismiss: () -> Unit) {
@@ -127,12 +161,14 @@ private fun ResponderDialog(c: AppContainer, cfg: IaConfig, s: SolicitudEntity, 
                         OutlinedTextField(servicios, { servicios = it.filter(Char::isDigit) }, label = { Text("¿Cuántos servicios hiciste hoy?") }, singleLine = true, colors = klsFieldColors(), modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(caja, { caja = it.filter(Char::isDigit) }, label = { Text("¿Cuánto dinero entró hoy (con propinas)?") }, singleLine = true, colors = klsFieldColors(), modifier = Modifier.fillMaxWidth())
                     }
+                    SolicitudEntity.PREGUNTA -> Text("Tu respuesta queda en la bitácora del gerente.", color = Kls.Gris, fontSize = 12.sp)
+                    SolicitudEntity.PROMO -> Text("Si la apruebas, se abre el Estudio de marca con el anuncio listo. La medirá la próxima semana.", color = Kls.Gris, fontSize = 12.sp)
                     SolicitudEntity.CONTACTO -> {
                         val id = runCatching { JsonParser.parseString(s.datos).asJsonObject.get("clientId").asLong }.getOrNull()
                         if (id != null) OutlinedButton(onClick = { onDismiss(); nav.navigate("clienta/$id") }) { Text("Abrir su ficha (WhatsApp)", color = Kls.Azul) }
                     }
                 }
-                OutlinedTextField(nota, { nota = it }, label = { Text("Nota (opcional)") }, colors = klsFieldColors(), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(nota, { nota = it }, label = { Text(if (s.tipo == SolicitudEntity.PREGUNTA) "Tu respuesta" else "Nota (opcional)") }, colors = klsFieldColors(), modifier = Modifier.fillMaxWidth())
             }
         },
         confirmButton = {
@@ -155,14 +191,29 @@ private fun ResponderDialog(c: AppContainer, cfg: IaConfig, s: SolicitudEntity, 
                             toast(ctx, r)
                             cerrar(SolicitudEntity.HECHA, "$servicios servicios · ${Fmt.money(caja.toLong())} · $r" + nota.let { if (it.isBlank()) "" else " · $it" })
                         }
+                        SolicitudEntity.PREGUNTA -> {
+                            if (nota.isBlank()) { toast(ctx, "Escribe tu respuesta"); return@launch }
+                            c.repo.notas.upsert(com.klsbeauty.app.data.db.NotaGerente(tipo = "RESPUESTA", area = s.area, texto = "P: ${s.titulo} · R: $nota", solicitudId = s.id))
+                            cerrar(SolicitudEntity.HECHA, nota)
+                        }
+                        SolicitudEntity.PROMO -> {
+                            c.repo.notas.upsert(com.klsbeauty.app.data.db.NotaGerente(tipo = "PLAN", area = "MARKETING", texto = "Promoción aprobada: ${s.titulo.removePrefix("Aprueba: ")}. Medir en 7 días.", solicitudId = s.id))
+                            c.repo.solicitudes.upsert(s.copy(estado = SolicitudEntity.HECHA, respuesta = "Aprobada" + nota.let { if (it.isBlank()) "" else " · $it" }))
+                            onDismiss(); nav.navigate("estudio?promo=${s.id}")
+                        }
                         else -> cerrar(SolicitudEntity.HECHA, nota.ifBlank { "Hecho" })
                     }
                 }
-            }) { Text(if (s.tipo == SolicitudEntity.REPORTE) "Enviar reporte" else "Hecho", color = Kls.Azul) }
+            }) { Text(when (s.tipo) { SolicitudEntity.REPORTE -> "Enviar reporte"; SolicitudEntity.PREGUNTA -> "Responder"; SolicitudEntity.PROMO -> "Aprobar y crear anuncio"; else -> "Hecho" }, color = Kls.Azul) }
             else TextButton(onClick = onDismiss) { Text("Cerrar", color = Kls.Azul) }
         },
         dismissButton = {
-            if (pendiente) TextButton(onClick = { cerrar(SolicitudEntity.DESCARTADA, nota.ifBlank { "No aplica" }) }) { Text("No aplica", color = Kls.Gris) }
+            if (pendiente) TextButton(onClick = {
+                if (s.tipo == SolicitudEntity.PROMO) scope.launch {
+                    c.repo.notas.upsert(com.klsbeauty.app.data.db.NotaGerente(tipo = "DECISION", area = "MARKETING", texto = "La dueña rechazó: ${s.titulo.removePrefix("Aprueba: ")}" + nota.let { if (it.isBlank()) "" else " ($it)" }, solicitudId = s.id))
+                }
+                cerrar(SolicitudEntity.DESCARTADA, nota.ifBlank { if (s.tipo == SolicitudEntity.PROMO) "Rechazada" else "No aplica" })
+            }) { Text(if (s.tipo == SolicitudEntity.PROMO) "Rechazar" else "No aplica", color = Kls.Gris) }
         }
     )
 }
@@ -207,13 +258,33 @@ private fun Chat(c: AppContainer, cfg: IaConfig) {
                 pensando = true
                 scope.launch {
                     runCatching {
-                        val p = proveedor(ctx, cfg, cfg.gerente)
-                        val (_, msgs) = conversar(p, SISTEMA_GERENTE, historial.takeLast(20).toList(), HERRAMIENTAS_GERENTE, { l -> ejecutarHerramienta(c, l) })
+                        val (_, msgs) = atenderMensaje(ctx, c, historial.toList())
                         historial.clear(); historial.addAll(msgs)
                     }.onFailure { historial += Msg("assistant", "⚠️ ${it.message}") }
                     pensando = false
                 }
             }) { Icon(Icons.AutoMirrored.Filled.Send, "Enviar", tint = Kls.Azul) }
+        }
+    }
+}
+
+
+@Composable
+private fun Bitacora(c: AppContainer) {
+    val notas by rememberFlow(emptyList<com.klsbeauty.app.data.db.NotaGerente>()) { c.repo.notas.all() }
+    LazyColumn(contentPadding = PaddingValues(16.dp, 12.dp, 16.dp, 32.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item { Text("La memoria del gerente: lo que decidió, planeó, aprendió y lo que le respondiste. Así no repite ni olvida.", color = Kls.Gris, fontSize = 13.sp) }
+        if (notas.isEmpty()) item { EmptyState("Todavía no hay notas") }
+        items(notas, key = { it.id }) { n ->
+            KlsCard {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Tag(when (n.tipo) { "PLAN" -> "Plan"; "DECISION" -> "Decisión"; "RESULTADO" -> "Resultado"; "RESPUESTA" -> "Respuesta"; else -> "Aprendizaje" },
+                        when (n.tipo) { "RESULTADO" -> TagKind.OK; "PLAN" -> TagKind.NUEVA; else -> TagKind.NEUTRA })
+                    Area.entries.firstOrNull { it.name == n.area && it != Area.GENERAL }?.let { Tag(it.titulo) }
+                }
+                Text(n.texto, fontSize = 14.sp, color = Kls.Texto)
+                Text(millisToText(n.at), color = Kls.Gris, fontSize = 11.sp)
+            }
         }
     }
 }

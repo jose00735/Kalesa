@@ -6,6 +6,7 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.first
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -19,7 +20,7 @@ data class Msg(
 
 data class Llamada(val id: String, val nombre: String, val args: JsonObject)
 data class Herramienta(val nombre: String, val descripcion: String, val parametros: JsonObject)
-data class Respuesta(val texto: String, val llamadas: List<Llamada>)
+data class Respuesta(val texto: String, val llamadas: List<Llamada>, val tokens: Long = 0)
 
 class IaError(msg: String) : Exception(msg)
 
@@ -29,10 +30,30 @@ interface Proveedor {
     suspend fun chat(sistema: String, mensajes: List<Msg>, herramientas: List<Herramienta> = emptyList(), maxTokens: Int = 1024): Respuesta
 }
 
-fun proveedor(ctx: Context, cfg: IaConfig, motor: Motor): Proveedor = when (motor) {
+fun proveedor(ctx: Context, cfg: IaConfig, motor: Motor, modeloClaude: String = cfg.claudeModelo): Proveedor = when (motor) {
     Motor.LOCAL -> LocalProveedor(cfg.localUrl, cfg.localToken)
-    Motor.CLAUDE -> ClaudeProveedor(cfg.claudeKey, cfg.claudeModelo)
+    Motor.CLAUDE -> ConTope(ClaudeProveedor(cfg.claudeKey, modeloClaude), (ctx.applicationContext as com.klsbeauty.app.KlsApp).container.ia, cfg.topeSemanal)
     Motor.NANO -> NanoProveedor(ctx)
+}
+
+/** Cuenta los tokens de Claude y se niega a seguir cuando se llega al tope semanal. */
+class ConTope(private val p: Proveedor, private val store: IaStore, private val tope: Int) : Proveedor {
+    override val motor = p.motor
+    override val usaHerramientas = p.usaHerramientas
+    override suspend fun chat(sistema: String, mensajes: List<Msg>, herramientas: List<Herramienta>, maxTokens: Int): Respuesta {
+        if (tope > 0 && store.usoSemanal.first() >= tope) throw IaError("Se alcanzó el tope semanal de Claude (${tope / 1000} mil tokens). Sigo con la IA local o con las reglas.")
+        val r = p.chat(sistema, mensajes, herramientas, maxTokens)
+        store.sumarUso(r.tokens)
+        return r
+    }
+}
+
+/** Elige el motor que de verdad puede responder: el preferido o, si no está listo o llegó al tope, la IA local. */
+suspend fun motorUtil(cfg: IaConfig, preferido: Motor, store: IaStore): Motor? {
+    val tope = preferido == Motor.CLAUDE && cfg.topeSemanal > 0 && store.usoSemanal.first() >= cfg.topeSemanal
+    if (cfg.listo(preferido) && !tope) return preferido
+    return listOf(Motor.LOCAL, Motor.CLAUDE).firstOrNull { it != preferido && cfg.listo(it) &&
+        !(it == Motor.CLAUDE && cfg.topeSemanal > 0 && store.usoSemanal.first() >= cfg.topeSemanal) }
 }
 
 internal suspend fun postJson(url: String, cuerpo: JsonObject, cabeceras: Map<String, String>, tiempo: Int = 180_000): Pair<Int, JsonObject> =
@@ -100,7 +121,10 @@ class ClaudeProveedor(private val key: String, private val modelo: String) : Pro
                 "tool_use" -> llamadas += Llamada(o.get("id").asString, o.get("name").asString, o.getAsJsonObject("input") ?: JsonObject())
             }
         }
-        return Respuesta(texto.toString().trim(), llamadas)
+        val u = r.getAsJsonObject("usage")
+        val tokens = (u?.get("input_tokens")?.asLong ?: 0) + (u?.get("output_tokens")?.asLong ?: 0) +
+            (u?.get("cache_read_input_tokens")?.asLong ?: 0) + (u?.get("cache_creation_input_tokens")?.asLong ?: 0)
+        return Respuesta(texto.toString().trim(), llamadas, tokens)
     }
 }
 
@@ -147,7 +171,9 @@ class LocalProveedor(private val url: String, private val token: String) : Prove
                 runCatching { JsonParser.parseString(f.get("arguments").asString).asJsonObject }.getOrElse { JsonObject() })
         } ?: emptyList()
         val texto = m.get("content")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
-        return Respuesta(texto.replace(Regex("(?s)<think>.*?</think>"), "").trim(), llamadas)
+        val u = r.getAsJsonObject("usage")
+        val tokens = (u?.get("prompt_tokens")?.asLong ?: 0) + (u?.get("completion_tokens")?.asLong ?: 0)
+        return Respuesta(texto.replace(Regex("(?s)<think>.*?</think>"), "").trim(), llamadas, tokens)
     }
 }
 
