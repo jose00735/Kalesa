@@ -8,7 +8,6 @@ import com.klsbeauty.app.ui.components.EmptyState
 @Composable private fun P(t: String) = EmptyState(t)
 @Composable fun DashboardScreen(c: AppContainer, nav: NavHostController) = P("Panel general")
 @Composable fun AgendaScreen(c: AppContainer) = P("Agenda")
-@Composable fun ClientsScreen(c: AppContainer, nav: NavHostController) = P("Clientas")
 @Composable fun SalesScreen(c: AppContainer) = P("Ventas")
 @Composable fun PendingScreen(c: AppContainer, nav: NavHostController) = P("Pendientes")
 @Composable fun InventoryScreen(c: AppContainer) = P("Inventario")
@@ -24,5 +23,4 @@ import com.klsbeauty.app.ui.components.EmptyState
 @Composable fun HistorialScreen(c: AppContainer, nav: NavHostController) = P("Historial")
 @Composable fun SettingsScreen(c: AppContainer) = P("Ajustes")
 @Composable fun EtapaScreen(c: AppContainer, n: Int) = P("Etapa $n")
-@Composable fun ClientDetailScreen(c: AppContainer, id: Long, nav: NavHostController) = P("Clienta $id")
 @Composable fun VolverAtrasScreen(c: AppContainer) = P("Volver atrás")
