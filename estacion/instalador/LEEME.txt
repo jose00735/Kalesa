@@ -1,4 +1,4 @@
-Kalesa IA - Estacion 1.0.0
+Kalesa IA - Estacion 1.0.1
 
 1. Ejecuta el instalador y abre la estacion.
 2. Pulsa "Preparar todo": descarga el motor llama.cpp (Vulkan) y el modelo Qwen 3.6 35B-A3B (cerca de 20 GB).
@@ -7,3 +7,4 @@ Kalesa IA - Estacion 1.0.0
 Cerrar la ventana no apaga la IA. Para apagarla del todo usa "Salir por completo".
 La estacion se enciende sola al iniciar Windows (se puede desactivar en "Equipo").
 Datos y modelos: %LOCALAPPDATA%\KalesaIA
+Si se corta el internet durante la descarga, la estacion reintenta sola y continua desde donde quedo (no empieza de cero). Si cierras la estacion a mitad de la descarga, al abrirla y pulsar "Preparar todo" tambien continua.

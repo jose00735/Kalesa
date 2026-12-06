@@ -38,54 +38,148 @@ pub struct Progreso {
 
 pub type Compartido = Arc<Mutex<Progreso>>;
 
+/// Modo resiliente: si se cae el internet, espera y vuelve a intentar sin perder lo descargado.
+pub fn con_reintentos<T>(p: &Compartido, que: &str, mut f: impl FnMut() -> Result<T, String>) -> Result<T, String> {
+    let esperas = [5u64, 10, 20, 30, 60, 60, 120, 120, 300, 300];
+    let mut ultimo = String::new();
+    for (i, s) in std::iter::once(0).chain(esperas).enumerate() {
+        if s > 0 {
+            for falta in (1..=s).rev() {
+                poner(p, |g| g.etiqueta = format!("{que}: sin conexión, reintento {i} de {} en {falta} s (no se pierde lo ya descargado)", esperas.len()));
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+        }
+        match f() { Ok(v) => return Ok(v), Err(e) => ultimo = e }
+    }
+    Err(format!("No hay internet para {que}. Revisa la conexión y pulsa Reintentar: continúa donde quedó. ({ultimo})"))
+}
+
+/// Descarga con reanudación y reintentos automáticos si se cae la conexión.
+pub fn bajar(url: &str, destino: &Path, p: &Compartido, etiqueta: &str) -> Result<(), String> {
+    con_reintentos(p, etiqueta, || bajar_una_vez(url, destino, p, etiqueta))
+}
+
 fn agente() -> ureq::Agent {
     ureq::AgentBuilder::new()
         .user_agent("KalesaEstacion/1.0")
         .timeout_connect(std::time::Duration::from_secs(20))
+        .timeout_read(std::time::Duration::from_secs(60))
         .build()
 }
 
 fn poner(p: &Compartido, f: impl FnOnce(&mut Progreso)) { if let Ok(mut g) = p.lock() { f(&mut g) } }
 
-/// Descarga con reanudación: si existe "archivo.part" continúa donde quedó.
-pub fn bajar(url: &str, destino: &Path, p: &Compartido, etiqueta: &str) -> Result<(), String> {
+/// Pide `url` con el encabezado Range siguiendo las redirecciones a mano, para que el Range llegue
+/// hasta el servidor final (Hugging Face y GitHub redirigen a su CDN). Devuelve la respuesta final.
+fn pedir(url: &str, desde: u64) -> Result<ureq::Response, String> {
+    let agente = ureq::AgentBuilder::new()
+        .user_agent("KalesaEstacion/1.0")
+        .timeout_connect(std::time::Duration::from_secs(20))
+        .timeout_read(std::time::Duration::from_secs(60))
+        .redirects(0)
+        .build();
+    let mut actual = url.to_string();
+    for _ in 0..10 {
+        let mut req = agente.get(&actual);
+        if desde > 0 { req = req.set("Range", &format!("bytes={desde}-")); }
+        let resp = match req.call() {
+            Ok(r) => r,
+            Err(ureq::Error::Status(_, r)) => r,
+            Err(e) => return Err(format!("Sin conexión: {e}")),
+        };
+        if (300..400).contains(&resp.status()) {
+            let loc = resp.header("Location").ok_or("Redirección sin destino")?.to_string();
+            actual = if loc.starts_with("http") { loc } else {
+                let base = url::Url::parse(&actual).map_err(|e| e.to_string())?;
+                base.join(&loc).map_err(|e| e.to_string())?.to_string()
+            };
+            continue;
+        }
+        return Ok(resp);
+    }
+    Err("Demasiadas redirecciones".into())
+}
+
+/// "bytes 100-199/1000" → (100, 1000)
+fn content_range(v: &str) -> Option<(u64, u64)> {
+    let (rango, total) = v.trim().strip_prefix("bytes ")?.split_once('/')?;
+    Some((rango.split('-').next()?.parse().ok()?, total.parse().ok()?))
+}
+
+/// Un intento de descarga. Lo bajado se guarda en "archivo.part" y nunca se borra por un corte:
+/// el siguiente intento (o la próxima vez que abras la estación) pide solo lo que falta.
+/// El archivo solo se da por terminado cuando llegó completo.
+fn bajar_una_vez(url: &str, destino: &Path, p: &Compartido, etiqueta: &str) -> Result<(), String> {
     if destino.exists() { return Ok(()); }
     let parcial = destino.with_extension("part");
     let ya = std::fs::metadata(&parcial).map(|m| m.len()).unwrap_or(0);
-    let mut req = agente().get(url);
-    if ya > 0 { req = req.set("Range", &format!("bytes={ya}-")); }
-    let resp = req.call().map_err(|e| format!("No se pudo descargar: {e}"))?;
-    let reanuda = resp.status() == 206;
-    let resto: u64 = resp.header("Content-Length").and_then(|v| v.parse().ok()).unwrap_or(0);
-    let inicio = if reanuda { ya } else { 0 };
-    poner(p, |g| { g.etiqueta = etiqueta.into(); g.hecho = inicio; g.total = inicio + resto; });
-    let mut f = std::fs::OpenOptions::new().create(true).write(true).append(reanuda).truncate(!reanuda)
+    let resp = pedir(url, ya)?;
+    let estado = resp.status();
+    // Ya estaba todo: el servidor dice que no hay nada más desde "ya".
+    if estado == 416 && ya > 0 {
+        let total = resp.header("Content-Range").and_then(|v| v.rsplit('/').next()?.parse::<u64>().ok());
+        if total == Some(ya) { return std::fs::rename(&parcial, destino).map_err(|e| e.to_string()); }
+        return Err("El servidor no aceptó continuar la descarga".into());
+    }
+    if !(200..300).contains(&estado) { return Err(format!("El servidor respondió {estado}")); }
+    let (inicio, total) = if estado == 206 {
+        match resp.header("Content-Range").and_then(content_range) {
+            Some((desde, total)) if desde == ya => (ya, total),
+            _ => return Err("El servidor devolvió un pedazo distinto al pedido; reintento".into()),
+        }
+    } else {
+        // 200: el servidor no permite continuar; solo entonces se empieza de nuevo.
+        let t: u64 = resp.header("Content-Length").and_then(|v| v.parse().ok()).unwrap_or(0);
+        (0, t)
+    };
+    poner(p, |g| {
+        g.etiqueta = if inicio > 0 { format!("{etiqueta} · continuando desde {}", crate::hw::gb(inicio)) } else { etiqueta.into() };
+        g.hecho = inicio; g.total = total;
+    });
+    let mut f = std::fs::OpenOptions::new().create(true).write(true).append(inicio > 0).truncate(inicio == 0)
         .open(&parcial).map_err(|e| e.to_string())?;
     let mut r = resp.into_reader();
     let mut buf = vec![0u8; 1 << 20];
     let mut hecho = inicio;
-    loop {
-        let n = r.read(&mut buf).map_err(|e| format!("Se cortó la descarga (puedes reintentar): {e}"))?;
-        if n == 0 { break; }
-        f.write_all(&buf[..n]).map_err(|e| e.to_string())?;
-        hecho += n as u64;
-        poner(p, |g| g.hecho = hecho);
-    }
+    let mut desde_sync = 0u64;
+    let resultado = loop {
+        match r.read(&mut buf) {
+            Ok(0) => break Ok(()),
+            Ok(n) => {
+                if let Err(e) = f.write_all(&buf[..n]) { break Err(format!("No se pudo escribir en el disco: {e}")); }
+                hecho += n as u64; desde_sync += n as u64;
+                if desde_sync >= 64 << 20 { let _ = f.sync_data(); desde_sync = 0; }
+                poner(p, |g| g.hecho = hecho);
+            }
+            Err(e) => break Err(format!("Se cortó la descarga en {} (se continúa desde ahí): {e}", crate::hw::gb(hecho))),
+        }
+    };
+    let _ = f.sync_all();
     drop(f);
+    resultado?;
+    if total > 0 && hecho < total {
+        return Err(format!("La conexión se cerró en {} de {}; se continúa desde ahí", crate::hw::gb(hecho), crate::hw::gb(total)));
+    }
     std::fs::rename(&parcial, destino).map_err(|e| e.to_string())
 }
 
-/// Busca la última versión de llama.cpp para Windows con Vulkan (funciona en Radeon sin ROCm).
+/// Busca la versión más reciente de llama.cpp para Windows con Vulkan (funciona en Radeon sin ROCm).
+/// llama.cpp publica sus compilaciones como "pre-release", así que se revisan las últimas y no solo "latest".
 pub fn instalar_llama(p: &Compartido) -> Result<PathBuf, String> {
     if let Some(exe) = buscar_server(&carpeta_llama()) { return Ok(exe); }
     poner(p, |g| g.etiqueta = "Buscando llama.cpp…".into());
-    let rel: serde_json::Value = agente().get("https://api.github.com/repos/ggml-org/llama.cpp/releases/latest")
-        .call().map_err(|e| format!("GitHub no respondió: {e}"))?
-        .into_json().map_err(|e| e.to_string())?;
-    let asset = rel["assets"].as_array().and_then(|a| a.iter().find(|x| {
-        let n = x["name"].as_str().unwrap_or("");
-        n.contains("win-vulkan-x64") && n.ends_with(".zip")
-    })).ok_or("No encontré la versión Vulkan de llama.cpp para Windows")?;
+    let rels: serde_json::Value = con_reintentos(p, "Buscando llama.cpp", || {
+        agente().get("https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=20")
+            .set("Accept", "application/vnd.github+json").call()
+            .map_err(|e| e.to_string())?.into_json::<serde_json::Value>().map_err(|e| e.to_string())
+    })?;
+    let asset = rels.as_array().into_iter().flatten()
+        .flat_map(|r| r["assets"].as_array().cloned().unwrap_or_default())
+        .find(|x| {
+            let n = x["name"].as_str().unwrap_or("");
+            n.starts_with("llama-") && n.contains("win-vulkan-x64") && n.ends_with(".zip")
+        })
+        .ok_or("No encontré la versión Vulkan de llama.cpp para Windows en las últimas publicaciones")?;
     let url = asset["browser_download_url"].as_str().unwrap_or_default();
     let zip = carpeta_llama().join("llama.zip");
     bajar(url, &zip, p, "Motor llama.cpp (Vulkan)")?;
@@ -117,9 +211,10 @@ pub fn buscar_server(d: &Path) -> Option<PathBuf> {
 
 /// Elige el archivo .gguf (o sus partes) según las cuantizaciones preferidas.
 pub fn archivos_del_modelo(repo: &str, cuants: &[&str]) -> Result<Vec<(String, u64)>, String> {
-    let info: serde_json::Value = agente().get(&format!("https://huggingface.co/api/models/{repo}?blobs=true"))
-        .call().map_err(|e| format!("Hugging Face no respondió: {e}"))?
-        .into_json().map_err(|e| e.to_string())?;
+    let info: serde_json::Value = con_reintentos(&Default::default(), "Consultando Hugging Face", || {
+        agente().get(&format!("https://huggingface.co/api/models/{repo}?blobs=true"))
+            .call().map_err(|e| e.to_string())?.into_json::<serde_json::Value>().map_err(|e| e.to_string())
+    })?;
     let sib: Vec<(String, u64)> = info["siblings"].as_array().ok_or("Repositorio no encontrado")?
         .iter().filter_map(|s| {
             let n = s["rfilename"].as_str()?.to_string();

@@ -59,3 +59,64 @@ fn lee_cabecera_gguf() {
     drop(f);
     assert_eq!(crate::descargas::leer_gguf(&p), Some(("qwen35moe".into(), 40, true)));
 }
+
+/// Servidor de prueba: redirige a un "CDN", corta la primera descarga a la mitad y respeta Range.
+fn servidor_que_se_cae(datos: Vec<u8>) -> (u16, Arc<Mutex<Vec<String>>>) {
+    use std::io::{BufRead, BufReader};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let puerto = l.local_addr().unwrap().port();
+    let pedidos = Arc::new(Mutex::new(Vec::<String>::new()));
+    let reg = pedidos.clone();
+    std::thread::spawn(move || {
+        let mut cortes = 2; // las dos primeras descargas se cortan
+        for s in l.incoming() {
+            let mut s = s.unwrap();
+            let mut r = BufReader::new(s.try_clone().unwrap());
+            let mut linea = String::new(); r.read_line(&mut linea).unwrap();
+            let ruta = linea.split_whitespace().nth(1).unwrap_or("").to_string();
+            let mut rango: Option<u64> = None;
+            loop {
+                let mut h = String::new(); r.read_line(&mut h).unwrap();
+                if h.trim().is_empty() { break; }
+                if let Some(v) = h.to_lowercase().strip_prefix("range: bytes=") { rango = v.trim().trim_end_matches('-').parse().ok(); }
+            }
+            reg.lock().unwrap().push(format!("{ruta} {}", rango.map(|x| x.to_string()).unwrap_or("-".into())));
+            if ruta == "/modelo.gguf" {
+                let _ = write!(s, "HTTP/1.1 302 Found\r\nLocation: /cdn/modelo.gguf\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                continue;
+            }
+            let desde = rango.unwrap_or(0) as usize;
+            let total = datos.len();
+            if desde > 0 {
+                let _ = write!(s, "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {desde}-{}/{total}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", total - 1, total - desde);
+            } else {
+                let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {total}\r\nConnection: close\r\n\r\n");
+            }
+            let fin = if cortes > 0 { cortes -= 1; (desde + (total - desde) / 3).min(total) } else { total };
+            let _ = s.write_all(&datos[desde..fin]);
+            let _ = s.flush();
+            // al soltar el socket la conexión se cierra: para el cliente es un corte de internet
+        }
+    });
+    (puerto, pedidos)
+}
+
+#[test]
+fn descarga_continua_donde_quedo() {
+    let datos: Vec<u8> = (0..6_000_000u32).map(|i| (i * 7 % 251) as u8).collect();
+    let (puerto, pedidos) = servidor_que_se_cae(datos.clone());
+    let destino = std::env::temp_dir().join(format!("kalesa_prueba_{}.gguf", std::process::id()));
+    let _ = std::fs::remove_file(&destino); let _ = std::fs::remove_file(destino.with_extension("part"));
+    let p: crate::descargas::Compartido = Default::default();
+    crate::descargas::bajar(&format!("http://127.0.0.1:{puerto}/modelo.gguf"), &destino, &p, "Prueba").unwrap();
+    assert_eq!(std::fs::read(&destino).unwrap(), datos, "el archivo final debe ser idéntico");
+    let pedidos = pedidos.lock().unwrap().clone();
+    println!("{pedidos:?}");
+    let al_cdn: Vec<&String> = pedidos.iter().filter(|x| x.starts_with("/cdn/")).collect();
+    assert_eq!(al_cdn.len(), 3, "dos cortes y un final");
+    assert!(al_cdn[0].ends_with(" -"), "la primera vez empieza de cero");
+    // Después de cada corte pide desde donde quedó, nunca desde 0
+    assert!(al_cdn[1..].iter().all(|x| !x.ends_with(" -") && !x.ends_with(" 0")), "{al_cdn:?}");
+    assert!(pedidos.iter().filter(|x| x.starts_with("/modelo")).all(|x| x.ends_with(" -") || x.split(' ').nth(1).unwrap().parse::<u64>().unwrap() > 0));
+    let _ = std::fs::remove_file(&destino);
+}

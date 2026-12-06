@@ -1311,7 +1311,7 @@ dependencies = [
 
 [[package]]
 name = "kalesa-estacion"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "cpui",
  "mdns-sd",
@@ -1320,6 +1320,7 @@ dependencies = [
  "serde_json",
  "tiny_http",
  "ureq",
+ "url",
  "windows 0.58.0",
  "zip",
 ]
