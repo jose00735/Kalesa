@@ -167,6 +167,6 @@ fun Pantalla(d: Destino, c: AppContainer, nav: NavHostController) {
         Destino.MERCADO -> MarketScreen(c)
         Destino.GLOSARIO -> GlossaryScreen()
         Destino.HISTORIAL -> HistorialScreen(c, nav)
-        Destino.AJUSTES -> SettingsScreen(c)
+        Destino.AJUSTES -> SettingsScreen(c, nav)
     }
 }
