@@ -1,0 +1,1 @@
+-keep class com.klsbeauty.app.data.db.** { *; }

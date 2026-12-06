@@ -1,0 +1,197 @@
+package com.klsbeauty.app.data
+
+import com.klsbeauty.app.data.db.*
+import java.time.LocalDate
+
+/** Datos iniciales que trae la app (misma información que las tablas del manual). */
+object Seed {
+    private fun day(s: String): Long? = if (s.isBlank()) null else LocalDate.parse(s).toEpochDay()
+
+    val services: List<ServiceEntity> = listOf(
+        ServiceEntity(code = "U01", category = "Uñas", name = "Manicure tradicional", price = 18000L, rangeMin = 15000L, rangeMax = 25000L, durationMin = 45, supplyCost = 2500L, rebuyDays = 15, notes = "Puerta de entrada: atrae clientas nuevas"),
+        ServiceEntity(code = "U02", category = "Uñas", name = "Pedicure tradicional", price = 22000L, rangeMin = 18000L, rangeMax = 30000L, durationMin = 50, supplyCost = 3000L, rebuyDays = 21, notes = ""),
+        ServiceEntity(code = "U03", category = "Uñas", name = "Manicure semipermanente", price = 38000L, rangeMin = 30000L, rangeMax = 50000L, durationMin = 60, supplyCost = 5000L, rebuyDays = 21, notes = "Servicio estrella por volumen"),
+        ServiceEntity(code = "U04", category = "Uñas", name = "Pedicure semipermanente", price = 40000L, rangeMin = 30000L, rangeMax = 50000L, durationMin = 60, supplyCost = 5500L, rebuyDays = 28, notes = ""),
+        ServiceEntity(code = "U05", category = "Uñas", name = "Combo manos semi + pies tradicional", price = 55000L, rangeMin = 43000L, rangeMax = 65000L, durationMin = 110, supplyCost = 7500L, rebuyDays = 21, notes = ""),
+        ServiceEntity(code = "U06", category = "Uñas", name = "Combo manos y pies semipermanente", price = 70000L, rangeMin = 60000L, rangeMax = 85000L, durationMin = 120, supplyCost = 10000L, rebuyDays = 21, notes = "El combo que más conviene empujar"),
+        ServiceEntity(code = "U07", category = "Uñas", name = "Press on / soft gel", price = 75000L, rangeMin = 60000L, rangeMax = 110000L, durationMin = 90, supplyCost = 14000L, rebuyDays = 21, notes = ""),
+        ServiceEntity(code = "U08", category = "Uñas", name = "Uñas en polygel", price = 90000L, rangeMin = 80000L, rangeMax = 121000L, durationMin = 120, supplyCost = 16000L, rebuyDays = 21, notes = "Alto valor y clienta fiel por los retoques"),
+        ServiceEntity(code = "U09", category = "Uñas", name = "Uñas acrílicas esculpidas", price = 100000L, rangeMin = 90000L, rangeMax = 130000L, durationMin = 150, supplyCost = 18000L, rebuyDays = 21, notes = ""),
+        ServiceEntity(code = "U10", category = "Uñas", name = "Retoque acrílico o polygel", price = 60000L, rangeMin = 50000L, rangeMax = 75000L, durationMin = 90, supplyCost = 10000L, rebuyDays = 21, notes = "Ingreso recurrente cada 3 semanas"),
+        ServiceEntity(code = "U11", category = "Uñas", name = "Retiro de sistema", price = 15000L, rangeMin = 10000L, rangeMax = 25000L, durationMin = 30, supplyCost = 2000L, rebuyDays = 0, notes = "Gratis si se hace un set nuevo en Kalesa"),
+        ServiceEntity(code = "U12", category = "Uñas", name = "Spa de manos con parafina", price = 25000L, rangeMin = 20000L, rangeMax = 35000L, durationMin = 30, supplyCost = 6000L, rebuyDays = 30, notes = "Excelente para subir el ticket"),
+        ServiceEntity(code = "C01", category = "Color", name = "Retoque de tinte (raíz)", price = 70000L, rangeMin = 50000L, rangeMax = 100000L, durationMin = 90, supplyCost = 22000L, rebuyDays = 35, notes = ""),
+        ServiceEntity(code = "C02", category = "Color", name = "Tinte completo cabello medio", price = 110000L, rangeMin = 80000L, rangeMax = 150000L, durationMin = 120, supplyCost = 35000L, rebuyDays = 45, notes = "Cabello largo: +20 a 30 %"),
+        ServiceEntity(code = "C03", category = "Color", name = "Mechas o balayage (desde)", price = 250000L, rangeMin = 180000L, rangeMax = 450000L, durationMin = 240, supplyCost = 70000L, rebuyDays = 90, notes = "Precio final según diagnóstico"),
+        ServiceEntity(code = "C04", category = "Color", name = "Baño de color o matizado", price = 50000L, rangeMin = 40000L, rangeMax = 70000L, durationMin = 60, supplyCost = 12000L, rebuyDays = 30, notes = ""),
+        ServiceEntity(code = "C05", category = "Color", name = "Tratamiento de hidratación", price = 45000L, rangeMin = 35000L, rangeMax = 70000L, durationMin = 60, supplyCost = 10000L, rebuyDays = 30, notes = ""),
+        ServiceEntity(code = "B01", category = "Belleza integral", name = "Diseño de cejas", price = 15000L, rangeMin = 12000L, rangeMax = 20000L, durationMin = 20, supplyCost = 1500L, rebuyDays = 21, notes = ""),
+        ServiceEntity(code = "B02", category = "Belleza integral", name = "Cejas con henna", price = 30000L, rangeMin = 25000L, rangeMax = 40000L, durationMin = 40, supplyCost = 5000L, rebuyDays = 21, notes = ""),
+        ServiceEntity(code = "B03", category = "Belleza integral", name = "Lifting de pestañas", price = 60000L, rangeMin = 50000L, rangeMax = 80000L, durationMin = 60, supplyCost = 9000L, rebuyDays = 45, notes = ""),
+        ServiceEntity(code = "B04", category = "Belleza integral", name = "Depilación con cera (bozo o axila)", price = 12000L, rangeMin = 10000L, rangeMax = 18000L, durationMin = 15, supplyCost = 1500L, rebuyDays = 21, notes = ""),
+        ServiceEntity(code = "B05", category = "Belleza integral", name = "Maquillaje social", price = 80000L, rangeMin = 60000L, rangeMax = 120000L, durationMin = 60, supplyCost = 12000L, rebuyDays = 0, notes = "Fuerte en temporada de grados y fiestas")
+    )
+
+    val products: List<ProductEntity> = listOf(
+        ProductEntity(code = "INS-001", name = "Base rubber para semipermanente", category = "Uñas - semipermanente", presentation = "15 ml", unit = "frasco", stock = 2.0, minStock = 1.0, unitCost = 28000L, yieldServices = 60, supplier = "Distribuidora (por definir)", purchaseDay = day("2026-10-10"), expiryDay = day("2027-10-10"), notes = ""),
+        ProductEntity(code = "INS-002", name = "Top coat brillo (sin limpiar)", category = "Uñas - semipermanente", presentation = "15 ml", unit = "frasco", stock = 2.0, minStock = 1.0, unitCost = 28000L, yieldServices = 60, supplier = "Distribuidora (por definir)", purchaseDay = day("2026-10-10"), expiryDay = day("2027-10-10"), notes = ""),
+        ProductEntity(code = "INS-003", name = "Esmaltes semipermanentes (colores)", category = "Uñas - semipermanente", presentation = "10 ml", unit = "frasco", stock = 18.0, minStock = 15.0, unitCost = 15000L, yieldServices = 25, supplier = "Distribuidora (por definir)", purchaseDay = day("2026-10-10"), expiryDay = day("2027-10-10"), notes = "Rota los colores de temporada"),
+        ProductEntity(code = "INS-004", name = "Primer y deshidratador", category = "Uñas - preparación", presentation = "15 ml", unit = "frasco", stock = 2.0, minStock = 1.0, unitCost = 22000L, yieldServices = 120, supplier = "Distribuidora (por definir)", purchaseDay = day("2026-10-10"), expiryDay = day("2027-06-01"), notes = ""),
+        ProductEntity(code = "INS-005", name = "Removedor de semipermanente / acetona pura", category = "Uñas - retiro", presentation = "1 litro", unit = "frasco", stock = 2.0, minStock = 1.0, unitCost = 25000L, yieldServices = 40, supplier = "Distribuidora (por definir)", purchaseDay = day("2026-10-10"), expiryDay = day(""), notes = ""),
+        ProductEntity(code = "INS-006", name = "Polygel (tono base y nude)", category = "Uñas - extensiones", presentation = "30 g", unit = "tubo", stock = 3.0, minStock = 2.0, unitCost = 35000L, yieldServices = 8, supplier = "Distribuidora (por definir)", purchaseDay = day("2026-10-10"), expiryDay = day("2027-10-10"), notes = ""),
+        ProductEntity(code = "INS-007", name = "Polímero acrílico (cover y clear)", category = "Uñas - extensiones", presentation = "30 g", unit = "frasco", stock = 3.0, minStock = 2.0, unitCost = 30000L, yieldServices = 10, supplier = "Distribuidora (por definir)", purchaseDay = day("2026-10-10"), expiryDay = day(""), notes = ""),
+        ProductEntity(code = "INS-008", name = "Monómero / líquido acrílico", category = "Uñas - extensiones", presentation = "120 ml", unit = "frasco", stock = 2.0, minStock = 1.0, unitCost = 38000L, yieldServices = 15, supplier = "Distribuidora (por definir)", purchaseDay = day("2026-10-10"), expiryDay = day(""), notes = "Guardar bien tapado y ventilado"),
+        ProductEntity(code = "INS-009", name = "Tips y moldes press on (cajas)", category = "Uñas - extensiones", presentation = "caja x 500", unit = "caja", stock = 2.0, minStock = 1.0, unitCost = 30000L, yieldServices = 40, supplier = "Distribuidora (por definir)", purchaseDay = day("2026-10-10"), expiryDay = day(""), notes = ""),
+        ProductEntity(code = "INS-010", name = "Limas desechables 100/180", category = "Uñas - desechables", presentation = "paquete x 50", unit = "paquete", stock = 1.0, minStock = 2.0, unitCost = 25000L, yieldServices = 50, supplier = "Distribuidora (por definir)", purchaseDay = day("2026-10-10"), expiryDay = day(""), notes = "Una lima nueva por clienta"),
+        ProductEntity(code = "INS-011", name = "Bloques pulidores desechables", category = "Uñas - desechables", presentation = "paquete x 50", unit = "paquete", stock = 2.0, minStock = 1.0, unitCost = 20000L, yieldServices = 50, supplier = "Distribuidora (por definir)", purchaseDay = day("2026-10-10"), expiryDay = day(""), notes = ""),
+        ProductEntity(code = "INS-012", name = "Brocas para torno", category = "Uñas - herramientas", presentation = "unidad", unit = "unidad", stock = 4.0, minStock = 3.0, unitCost = 12000L, yieldServices = 80, supplier = "Distribuidora (por definir)", purchaseDay = day("2026-10-10"), expiryDay = day(""), notes = "Se esterilizan"),
+        ProductEntity(code = "INS-013", name = "Algodón y toallitas sin pelusa", category = "Uñas - desechables", presentation = "paquete", unit = "paquete", stock = 3.0, minStock = 2.0, unitCost = 9000L, yieldServices = 40, supplier = "Supermercado", purchaseDay = day("2026-10-10"), expiryDay = day(""), notes = ""),
+        ProductEntity(code = "INS-014", name = "Crema y aceite de cutícula", category = "Uñas - spa", presentation = "250 ml", unit = "frasco", stock = 2.0, minStock = 1.0, unitCost = 18000L, yieldServices = 60, supplier = "Distribuidora (por definir)", purchaseDay = day("2026-10-10"), expiryDay = day("2027-10-10"), notes = ""),
+        ProductEntity(code = "INS-015", name = "Parafina para spa de manos", category = "Uñas - spa", presentation = "450 g", unit = "bloque", stock = 0.0, minStock = 1.0, unitCost = 22000L, yieldServices = 12, supplier = "Distribuidora (por definir)", purchaseDay = day(""), expiryDay = day(""), notes = "Comprar al activar el spa de manos"),
+        ProductEntity(code = "COL-001", name = "Tintes (tonos más pedidos)", category = "Color", presentation = "60 g", unit = "tubo", stock = 5.0, minStock = 4.0, unitCost = 14000L, yieldServices = 1, supplier = "Distribuidora (por definir)", purchaseDay = day("2026-10-10"), expiryDay = day("2028-10-10"), notes = "Medio tubo por retoque de raíz"),
+        ProductEntity(code = "COL-002", name = "Oxidante 20 volúmenes", category = "Color", presentation = "1 litro", unit = "frasco", stock = 1.0, minStock = 1.0, unitCost = 16000L, yieldServices = 12, supplier = "Distribuidora (por definir)", purchaseDay = day("2026-10-10"), expiryDay = day(""), notes = ""),
+        ProductEntity(code = "COL-003", name = "Polvo decolorante", category = "Color", presentation = "500 g", unit = "bolsa", stock = 2.0, minStock = 1.0, unitCost = 45000L, yieldServices = 6, supplier = "Distribuidora (por definir)", purchaseDay = day("2026-10-10"), expiryDay = day(""), notes = ""),
+        ProductEntity(code = "COL-004", name = "Matizador / baño de color", category = "Color", presentation = "frasco", unit = "frasco", stock = 2.0, minStock = 1.0, unitCost = 30000L, yieldServices = 8, supplier = "Distribuidora (por definir)", purchaseDay = day("2026-10-10"), expiryDay = day(""), notes = ""),
+        ProductEntity(code = "COL-005", name = "Mascarilla hidratante profesional", category = "Color", presentation = "1 kg", unit = "pote", stock = 2.0, minStock = 1.0, unitCost = 40000L, yieldServices = 20, supplier = "Distribuidora (por definir)", purchaseDay = day("2026-10-10"), expiryDay = day(""), notes = ""),
+        ProductEntity(code = "BEL-001", name = "Henna para cejas", category = "Belleza integral", presentation = "kit", unit = "kit", stock = 2.0, minStock = 1.0, unitCost = 45000L, yieldServices = 20, supplier = "Distribuidora (por definir)", purchaseDay = day("2026-10-10"), expiryDay = day("2027-05-01"), notes = ""),
+        ProductEntity(code = "BEL-002", name = "Kit de lifting de pestañas", category = "Belleza integral", presentation = "kit", unit = "kit", stock = 0.0, minStock = 1.0, unitCost = 90000L, yieldServices = 15, supplier = "Distribuidora (por definir)", purchaseDay = day(""), expiryDay = day(""), notes = "Comprar cuando haya 2 reservas"),
+        ProductEntity(code = "BEL-003", name = "Cera tibia", category = "Belleza integral", presentation = "500 g", unit = "lata", stock = 2.0, minStock = 1.0, unitCost = 25000L, yieldServices = 25, supplier = "Distribuidora (por definir)", purchaseDay = day("2026-10-10"), expiryDay = day(""), notes = ""),
+        ProductEntity(code = "BIO-001", name = "Guantes de nitrilo", category = "Bioseguridad", presentation = "caja x 100", unit = "caja", stock = 1.0, minStock = 2.0, unitCost = 25000L, yieldServices = 50, supplier = "Droguería o distribuidora", purchaseDay = day("2026-10-10"), expiryDay = day(""), notes = "Un par por clienta"),
+        ProductEntity(code = "BIO-002", name = "Tapabocas", category = "Bioseguridad", presentation = "caja x 50", unit = "caja", stock = 2.0, minStock = 1.0, unitCost = 12000L, yieldServices = 50, supplier = "Droguería", purchaseDay = day("2026-10-10"), expiryDay = day(""), notes = ""),
+        ProductEntity(code = "BIO-003", name = "Desinfectante de superficies (amonio cuaternario)", category = "Bioseguridad", presentation = "1 galón", unit = "galón", stock = 2.0, minStock = 1.0, unitCost = 35000L, yieldServices = 200, supplier = "Distribuidora (por definir)", purchaseDay = day("2026-10-10"), expiryDay = day(""), notes = ""),
+        ProductEntity(code = "BIO-004", name = "Bolsas para esterilizar herramientas", category = "Bioseguridad", presentation = "caja x 200", unit = "caja", stock = 2.0, minStock = 1.0, unitCost = 30000L, yieldServices = 200, supplier = "Distribuidora (por definir)", purchaseDay = day("2026-10-10"), expiryDay = day(""), notes = ""),
+        ProductEntity(code = "BIO-005", name = "Toallas desechables", category = "Bioseguridad", presentation = "paquete x 100", unit = "paquete", stock = 3.0, minStock = 2.0, unitCost = 18000L, yieldServices = 100, supplier = "Distribuidora (por definir)", purchaseDay = day("2026-10-10"), expiryDay = day(""), notes = "")
+    )
+
+    val fixedCosts: List<FixedCostEntity> = listOf(
+        FixedCostEntity(concept = "Energía adicional (lámparas UV/LED, secador, ventilación)", monthly = 90000L, type = "Servicios públicos", notes = "Mide tu recibo antes y después de abrir"),
+        FixedCostEntity(concept = "Agua adicional", monthly = 25000L, type = "Servicios públicos", notes = ""),
+        FixedCostEntity(concept = "Internet y plan de celular del negocio", monthly = 50000L, type = "Servicios públicos", notes = "WhatsApp Business corre aquí"),
+        FixedCostEntity(concept = "Publicidad pagada en Instagram y Facebook", monthly = 120000L, type = "Mercadeo", notes = "Pauta de 4.000 diarios aprox."),
+        FixedCostEntity(concept = "Bioseguridad (guantes, tapabocas, toallas desechables, desinfectante)", monthly = 70000L, type = "Operación", notes = "Obligatoria y no negociable"),
+        FixedCostEntity(concept = "Reposición de herramientas (limas, brocas, pinceles)", monthly = 50000L, type = "Operación", notes = ""),
+        FixedCostEntity(concept = "Fumigación y control de plagas (prorrateado)", monthly = 15000L, type = "Legal", notes = "Requisito sanitario; se paga cada 6 meses aprox."),
+        FixedCostEntity(concept = "Renovación de matrícula mercantil (prorrateado)", monthly = 10000L, type = "Legal", notes = "Se renueva antes del 31 de marzo"),
+        FixedCostEntity(concept = "Fondo para imprevistos", monthly = 50000L, type = "Ahorro", notes = "Daños de equipos, devoluciones")
+    )
+
+    val investment: List<InvestmentEntity> = listOf(
+        InvestmentEntity(phase = "A", category = "Legal y seguridad", item = "Matrícula mercantil (persona natural + establecimiento)", quantity = 1, unitCost = 100000L, alreadyHave = false, priority = "Imprescindible", notes = "Cámara de Comercio de Santa Marta"),
+        InvestmentEntity(phase = "A", category = "Legal y seguridad", item = "Fumigación certificada (control de plagas)", quantity = 1, unitCost = 80000L, alreadyHave = false, priority = "Imprescindible", notes = "Pide el certificado: lo exige la visita sanitaria"),
+        InvestmentEntity(phase = "A", category = "Legal y seguridad", item = "Curso de bioseguridad", quantity = 1, unitCost = 0L, alreadyHave = false, priority = "Imprescindible", notes = "El SENA tiene cursos virtuales gratuitos"),
+        InvestmentEntity(phase = "A", category = "Legal y seguridad", item = "Extintor, botiquín y señalización", quantity = 1, unitCost = 100000L, alreadyHave = false, priority = "Imprescindible", notes = ""),
+        InvestmentEntity(phase = "A", category = "Mobiliario", item = "Mesa de manicure con cajones (superficie lisa y lavable)", quantity = 1, unitCost = 300000L, alreadyHave = false, priority = "Imprescindible", notes = "Material sanitario: liso, no poroso"),
+        InvestmentEntity(phase = "A", category = "Mobiliario", item = "Silla para la clienta + silla para la técnica", quantity = 1, unitCost = 200000L, alreadyHave = false, priority = "Imprescindible", notes = "Tapizado lavable (cuerina)"),
+        InvestmentEntity(phase = "A", category = "Mobiliario", item = "Set de pedicure (butaco, platón, cojín reposapiés)", quantity = 1, unitCost = 160000L, alreadyHave = false, priority = "Imprescindible", notes = ""),
+        InvestmentEntity(phase = "A", category = "Mobiliario", item = "Estantería u organizador de esmaltes", quantity = 1, unitCost = 90000L, alreadyHave = false, priority = "Importante", notes = "Los colores a la vista venden"),
+        InvestmentEntity(phase = "A", category = "Equipos", item = "Lámpara UV/LED para uñas", quantity = 1, unitCost = 120000L, alreadyHave = true, priority = "Imprescindible", notes = "Si ya la compraste para practicar no se cuenta"),
+        InvestmentEntity(phase = "A", category = "Equipos", item = "Torno o pulidor eléctrico", quantity = 1, unitCost = 180000L, alreadyHave = true, priority = "Imprescindible", notes = "Si ya lo tienes no se cuenta"),
+        InvestmentEntity(phase = "A", category = "Equipos", item = "Kit de alicates y empujadores de acero (2 juegos)", quantity = 1, unitCost = 90000L, alreadyHave = true, priority = "Imprescindible", notes = "Dos juegos: uno en uso y otro esterilizándose"),
+        InvestmentEntity(phase = "A", category = "Equipos", item = "Esterilizador de calor seco para herramientas", quantity = 1, unitCost = 280000L, alreadyHave = false, priority = "Imprescindible", notes = "Las cajas UV no esterilizan: solo desinfectan"),
+        InvestmentEntity(phase = "A", category = "Equipos", item = "Lámpara de luz blanca de mesa", quantity = 1, unitCost = 80000L, alreadyHave = false, priority = "Imprescindible", notes = "Mejores fotos y mejor trabajo"),
+        InvestmentEntity(phase = "A", category = "Equipos", item = "Secador de cabello profesional", quantity = 1, unitCost = 120000L, alreadyHave = false, priority = "Importante", notes = "Necesario para servicios de color"),
+        InvestmentEntity(phase = "A", category = "Adecuación del garaje", item = "Pintura lavable y arreglo de paredes", quantity = 1, unitCost = 150000L, alreadyHave = false, priority = "Imprescindible", notes = ""),
+        InvestmentEntity(phase = "A", category = "Adecuación del garaje", item = "Iluminación LED de techo", quantity = 1, unitCost = 90000L, alreadyHave = false, priority = "Imprescindible", notes = ""),
+        InvestmentEntity(phase = "A", category = "Adecuación del garaje", item = "Ventilación (ventilador de pared o extractor)", quantity = 1, unitCost = 100000L, alreadyHave = false, priority = "Imprescindible", notes = "Los químicos de uñas necesitan aire en movimiento"),
+        InvestmentEntity(phase = "A", category = "Adecuación del garaje", item = "Decoración dorada, espejo en arco y pared para fotos", quantity = 1, unitCost = 80000L, alreadyHave = false, priority = "Importante", notes = "Tu rincón 'instagrameable'"),
+        InvestmentEntity(phase = "A", category = "Adecuación del garaje", item = "Aviso o letrero exterior", quantity = 1, unitCost = 80000L, alreadyHave = false, priority = "Importante", notes = ""),
+        InvestmentEntity(phase = "A", category = "Adecuación del garaje", item = "Canecas por colores, bolsas y guardián", quantity = 1, unitCost = 60000L, alreadyHave = false, priority = "Imprescindible", notes = "Guardián = recipiente para cortopunzantes"),
+        InvestmentEntity(phase = "A", category = "Insumos de apertura", item = "Insumos complementarios para atender (no de práctica)", quantity = 1, unitCost = 250000L, alreadyHave = false, priority = "Imprescindible", notes = "Ver inventario"),
+        InvestmentEntity(phase = "A", category = "Mercadeo", item = "Pauta de lanzamiento, tarjetas y volantes", quantity = 1, unitCost = 150000L, alreadyHave = false, priority = "Importante", notes = ""),
+        InvestmentEntity(phase = "B", category = "Mobiliario", item = "Lavacabezas portátil", quantity = 1, unitCost = 150000L, alreadyHave = false, priority = "Puede esperar", notes = "Comprar con utilidades del mes 3 o 4"),
+        InvestmentEntity(phase = "B", category = "Mobiliario", item = "Silla hidráulica para color", quantity = 1, unitCost = 350000L, alreadyHave = false, priority = "Puede esperar", notes = ""),
+        InvestmentEntity(phase = "B", category = "Mobiliario", item = "Segunda mesa de manicure (para contratar)", quantity = 1, unitCost = 300000L, alreadyHave = false, priority = "Puede esperar", notes = "Cuando la ocupación pase del 85 %"),
+        InvestmentEntity(phase = "B", category = "Equipos", item = "Datáfono o link de pago con tarjeta", quantity = 1, unitCost = 0L, alreadyHave = false, priority = "Puede esperar", notes = "Varias opciones sin costo de compra; cobran comisión por venta"),
+        InvestmentEntity(phase = "B", category = "Equipos", item = "Software de agenda en línea", quantity = 1, unitCost = 0L, alreadyHave = false, priority = "Puede esperar", notes = "Empieza con WhatsApp Business y una hoja de cálculo")
+    )
+
+    val market: List<Pair<String, MarketPriceEntity>> = listOf(
+        "U05" to MarketPriceEntity(date = "2026-10", city = "Villavicencio", source = "AgendaPro (listado público)", observed = "Manos tradicional + pies semipermanente", price = 43000L),
+        "U05" to MarketPriceEntity(date = "2026-10", city = "Villavicencio", source = "AgendaPro (listado público)", observed = "Manos semipermanente + pies tradicional", price = 48000L),
+        "U07" to MarketPriceEntity(date = "2026-10", city = "Villavicencio", source = "AgendaPro (listado público)", observed = "Uñas press on", price = 70000L),
+        "U07" to MarketPriceEntity(date = "2026-10", city = "Villavicencio", source = "AgendaPro (listado público)", observed = "Uñas press on (otro salón)", price = 90000L),
+        "U08" to MarketPriceEntity(date = "2026-10", city = "Villavicencio", source = "AgendaPro (listado público)", observed = "Uñas polygel", price = 105000L),
+        "U09" to MarketPriceEntity(date = "2026-10", city = "Villavicencio", source = "AgendaPro (listado público)", observed = "Uñas acrílicas", price = 120000L),
+        "U08" to MarketPriceEntity(date = "2026-10", city = "Caldas", source = "AgendaPro (listado público)", observed = "Uñas polygel", price = 121000L),
+        "U07" to MarketPriceEntity(date = "2026-10", city = "Caldas", source = "AgendaPro (listado público)", observed = "Uñas press on", price = 110000L)
+    )
+
+    val labor: List<LaborRefEntity> = listOf(
+        LaborRefEntity(year = "2026", city = "Colombia", role = "Salario mínimo legal 2026", mode = "Mensual + auxilio de transporte", payMin = 1750905L, payMax = 2000000L, source = "Decreto 1469 y 1470 de 2025"),
+        LaborRefEntity(year = "2026-10", city = "Bogotá", role = "Manicurista (centro comercial)", mode = "Tiempo completo", payMin = 1200000L, payMax = 1800000L, source = "Oferta publicada en CazVid"),
+        LaborRefEntity(year = "2026-10", city = "Medellín", role = "Manicurista (sala de belleza en centro comercial)", mode = "Tiempo completo", payMin = 1200000L, payMax = 1800000L, source = "Oferta publicada en CazVid"),
+        LaborRefEntity(year = "2026-10", city = "Cali", role = "Manicurista con acrílico y semipermanente", mode = "Por turnos", payMin = 1000000L, payMax = 1500000L, source = "Oferta publicada en CazVid"),
+        LaborRefEntity(year = "2026-10", city = "Cali", role = "Manicurista profesional", mode = "Tiempo completo", payMin = 800000L, payMax = 1500000L, source = "Oferta publicada en CazVid"),
+        LaborRefEntity(year = "2021", city = "Colombia", role = "Ingreso promedio de una manicurista", mode = "Por clientes atendidos", payMin = 1800000L, payMax = 1800000L, source = "La República (estimación del sector)")
+    )
+
+    val checklist: List<ChecklistItemEntity> = listOf(
+        ChecklistItemEntity(stage = 0, text = "Escribí mi propuesta de valor en una frase", sortOrder = 0),
+        ChecklistItemEntity(stage = 0, text = "Escribí el retrato de mi clienta ideal", sortOrder = 1),
+        ChecklistItemEntity(stage = 0, text = "Sondeé precios de 5 salones y los anoté en precios_mercado.csv", sortOrder = 2),
+        ChecklistItemEntity(stage = 0, text = "Escogí mis 3 diferenciadores y sé cómo cumplirlos", sortOrder = 3),
+        ChecklistItemEntity(stage = 0, text = "Revisé la tabla de servicios y precios (Etapa 3) con lo que vi en el mercado", sortOrder = 4),
+        ChecklistItemEntity(stage = 1, text = "RUT con actividad de belleza", sortOrder = 0),
+        ChecklistItemEntity(stage = 1, text = "Matrícula mercantil de persona natural y del establecimiento Kalesa Belleza Integral", sortOrder = 1),
+        ChecklistItemEntity(stage = 1, text = "Confirmación de uso del suelo", sortOrder = 2),
+        ChecklistItemEntity(stage = 1, text = "Fumigación con certificado", sortOrder = 3),
+        ChecklistItemEntity(stage = 1, text = "Extintor, botiquín y señalización", sortOrder = 4),
+        ChecklistItemEntity(stage = 1, text = "Manual de bioseguridad escrito e impreso en el salón", sortOrder = 5),
+        ChecklistItemEntity(stage = 1, text = "Plan de residuos (PGIRS) y canecas por colores con guardián", sortOrder = 6),
+        ChecklistItemEntity(stage = 1, text = "Curso de bioseguridad y diplomas archivados", sortOrder = 7),
+        ChecklistItemEntity(stage = 1, text = "Solicitud y visita para el concepto sanitario favorable", sortOrder = 8),
+        ChecklistItemEntity(stage = 1, text = "Formato de autorización de datos para las fichas de clientas", sortOrder = 9),
+        ChecklistItemEntity(stage = 1, text = "Asesoría con contador (impuestos y facturación)", sortOrder = 10),
+        ChecklistItemEntity(stage = 2, text = "Medí el garaje y adapté el plano", sortOrder = 0),
+        ChecklistItemEntity(stage = 2, text = "Cotizé en 3 lugares cada compra grande", sortOrder = 1),
+        ChecklistItemEntity(stage = 2, text = "Pinté, instalé luz y ventilación", sortOrder = 2),
+        ChecklistItemEntity(stage = 2, text = "Separé el garaje del resto de la casa", sortOrder = 3),
+        ChecklistItemEntity(stage = 2, text = "Monté zona de asepsia (lavamanos y esterilizador)", sortOrder = 4),
+        ChecklistItemEntity(stage = 2, text = "Instalé canecas por colores y guardián", sortOrder = 5),
+        ChecklistItemEntity(stage = 2, text = "Armé el rincón de fotos", sortOrder = 6),
+        ChecklistItemEntity(stage = 2, text = "La reserva de caja está guardada aparte", sortOrder = 7),
+        ChecklistItemEntity(stage = 3, text = "Revisé y ajusté los precios de servicios.csv con mi sondeo local", sortOrder = 0),
+        ChecklistItemEntity(stage = 3, text = "Calculé el costo de materiales de mis 5 servicios principales", sortOrder = 1),
+        ChecklistItemEntity(stage = 3, text = "Armé la lista de extras con precio", sortOrder = 2),
+        ChecklistItemEntity(stage = 3, text = "Definí 3 combos", sortOrder = 3),
+        ChecklistItemEntity(stage = 3, text = "Programé en el calendario el próximo sondeo de precios (en 3 meses)", sortOrder = 4),
+        ChecklistItemEntity(stage = 4, text = "Abrí una cuenta o billetera solo para Kalesa", sortOrder = 0),
+        ChecklistItemEntity(stage = 4, text = "Revisé los gastos fijos con mis recibos reales", sortOrder = 1),
+        ChecklistItemEntity(stage = 4, text = "Sé de memoria mi punto de equilibrio y mi meta de servicios por día", sortOrder = 2),
+        ChecklistItemEntity(stage = 4, text = "Tengo un lugar para registrar ventas y gastos", sortOrder = 3),
+        ChecklistItemEntity(stage = 4, text = "Definí la fecha fija de pago de mi sueldo", sortOrder = 4),
+        ChecklistItemEntity(stage = 5, text = "Logo, colores y frase de marca definidos", sortOrder = 0),
+        ChecklistItemEntity(stage = 5, text = "Instagram con biografía, destacadas y 9 publicaciones antes de abrir", sortOrder = 1),
+        ChecklistItemEntity(stage = 5, text = "WhatsApp Business con catálogo, bienvenida y respuestas rápidas", sortOrder = 2),
+        ChecklistItemEntity(stage = 5, text = "Perfil de Empresa de Google creado", sortOrder = 3),
+        ChecklistItemEntity(stage = 5, text = "Fotos de 6–10 trabajos con modelos", sortOrder = 4),
+        ChecklistItemEntity(stage = 5, text = "Preventa lanzada y volantes repartidos", sortOrder = 5),
+        ChecklistItemEntity(stage = 5, text = "Programa de referidas explicado en el salón y en redes", sortOrder = 6),
+        ChecklistItemEntity(stage = 6, text = "Conté todo lo que tengo y llené inventario.csv", sortOrder = 0),
+        ChecklistItemEntity(stage = 6, text = "Puse un stock mínimo a cada producto", sortOrder = 1),
+        ChecklistItemEntity(stage = 6, text = "Separé material de práctica y material para clientas", sortOrder = 2),
+        ChecklistItemEntity(stage = 6, text = "Tengo 2 proveedores por producto clave", sortOrder = 3),
+        ChecklistItemEntity(stage = 6, text = "Definí el día de conteo (sábado) y de pedido", sortOrder = 4),
+        ChecklistItemEntity(stage = 7, text = "Tengo el formato de ficha (en CSV, hoja de cálculo o cuaderno)", sortOrder = 0),
+        ChecklistItemEntity(stage = 7, text = "Pido autorización de datos a cada clienta", sortOrder = 1),
+        ChecklistItemEntity(stage = 7, text = "Registro cada visita el mismo día", sortOrder = 2),
+        ChecklistItemEntity(stage = 7, text = "Reviso cada lunes la lista de clientas en riesgo y les escribo", sortOrder = 3),
+        ChecklistItemEntity(stage = 7, text = "Reviso cada mes las cumpleañeras", sortOrder = 4),
+        ChecklistItemEntity(stage = 8, text = "Calculo GRR y NRR cada mes (corre python build.py)", sortOrder = 0),
+        ChecklistItemEntity(stage = 8, text = "Reviso una por una las clientas perdidas y en contracción", sortOrder = 1),
+        ChecklistItemEntity(stage = 8, text = "Tengo tarjeta de fidelidad", sortOrder = 2),
+        ChecklistItemEntity(stage = 8, text = "Mido la tasa de retorno de las clientas nuevas", sortOrder = 3),
+        ChecklistItemEntity(stage = 8, text = "Tengo una acción de expansión activa este mes (combo, servicio nuevo)", sortOrder = 4),
+        ChecklistItemEntity(stage = 9, text = "Mido la ocupación de mi agenda cada mes", sortOrder = 0),
+        ChecklistItemEntity(stage = 9, text = "Sé cuánto cuesta realmente una empleada", sortOrder = 1),
+        ChecklistItemEntity(stage = 9, text = "Hablé con un contador o abogado antes de escoger el modelo", sortOrder = 2),
+        ChecklistItemEntity(stage = 9, text = "Tengo prueba técnica y guion de entrenamiento", sortOrder = 3),
+        ChecklistItemEntity(stage = 9, text = "La técnica conoce el manual de bioseguridad", sortOrder = 4),
+        ChecklistItemEntity(stage = 10, text = "Llevo 3 meses seguidos en la meta", sortOrder = 0),
+        ChecklistItemEntity(stage = 10, text = "GRR por encima de 75 % y NRR cerca de 100 %", sortOrder = 1),
+        ChecklistItemEntity(stage = 10, text = "Tengo escritos mis procesos principales", sortOrder = 2),
+        ChecklistItemEntity(stage = 10, text = "Probé al menos un combo y una membresía", sortOrder = 3),
+        ChecklistItemEntity(stage = 10, text = "Tengo un plan para el siguiente escalón", sortOrder = 4)
+    )
+
+}

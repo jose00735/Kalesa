@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <files-path
+        name="backups"
+        path="backups/"/>
+    <files-path
+        name="photos"
+        path="photos/"/>
+    <cache-path
+        name="reports"
+        path="reports/"/>
+</paths>
