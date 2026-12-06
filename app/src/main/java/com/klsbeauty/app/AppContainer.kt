@@ -16,4 +16,6 @@ class AppContainer(context: Context) {
     val auth = AuthManager(settings)
     val backup = BackupManager(app, this)
     val ia = com.klsbeauty.app.ai.IaStore(app)
+    /** Qué secciones usa la dueña y cuáles lleva tiempo sin abrir. */
+    val uso = com.klsbeauty.app.data.Adopcion(app)
 }

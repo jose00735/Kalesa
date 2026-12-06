@@ -62,6 +62,12 @@ class SettingsStore(private val context: Context) {
         val lastBackup = longPreferencesKey("last_backup")
         val lastBackupFile = stringPreferencesKey("last_backup_file")
         val biometric = booleanPreferencesKey("biometric_enabled")
+        val arranque = booleanPreferencesKey("arranque_hecho")
+        val recorrido = booleanPreferencesKey("recorrido_pendiente")
+        val demo = booleanPreferencesKey("demo_activa")
+        val demoBackup = stringPreferencesKey("demo_backup")
+        val etapa = stringPreferencesKey("etapa_negocio")
+        val avisoVisto = longPreferencesKey("aviso_gerente_visto")
     }
 
     private val store get() = context.klsDataStore
@@ -128,6 +134,33 @@ class SettingsStore(private val context: Context) {
     }
 
     suspend fun isSeeded(): Boolean = store.data.map { it[K.seeded] ?: false }.first()
+
+    /** Vuelve a cargar las plantillas del manual la próxima vez (al salir de la demostración). */
+    suspend fun resetSeeded() { store.edit { it[K.seeded] = false } }
+
+    // ---------- Primer inicio, recorrido y demostración ----------
+
+    /** null = todavía no se decide (instalación nueva sin datos → se muestra el arranque). */
+    val arranqueHecho: Flow<Boolean?> = store.data.map { it[K.arranque] }
+    suspend fun setArranque(hecho: Boolean) { store.edit { it[K.arranque] = hecho } }
+
+    /** El recorrido con el gerente se muestra en el panel mientras esté pendiente. */
+    val recorridoPendiente: Flow<Boolean> = store.data.map { it[K.recorrido] ?: false }
+    suspend fun setRecorrido(pendiente: Boolean) { store.edit { it[K.recorrido] = pendiente } }
+
+    val demo: Flow<Boolean> = store.data.map { it[K.demo] ?: false }
+    val demoBackup: Flow<String> = store.data.map { it[K.demoBackup] ?: "" }
+    suspend fun setDemo(on: Boolean, backup: String? = null) {
+        store.edit { it[K.demo] = on; if (backup != null) it[K.demoBackup] = backup }
+    }
+
+    /** En qué punto está el negocio, contado por la dueña en el arranque (abierto, por abrir…). */
+    val etapa: Flow<String> = store.data.map { it[K.etapa] ?: "" }
+    suspend fun setEtapa(e: String) { store.edit { it[K.etapa] = e } }
+
+    /** Hasta cuándo vio la dueña el aviso del gerente en el panel. */
+    val avisoVisto: Flow<Long> = store.data.map { it[K.avisoVisto] ?: 0L }
+    suspend fun setAvisoVisto(ms: Long) { store.edit { it[K.avisoVisto] = ms } }
 
     suspend fun markSeeded() {
         store.edit { it[K.seeded] = true }

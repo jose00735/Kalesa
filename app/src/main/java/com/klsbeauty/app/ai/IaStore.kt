@@ -38,7 +38,7 @@ enum class Area(val titulo: String) {
     OPERACION("Agenda y operación"), INVENTARIO("Inventario y compras"), EQUIPO("Equipo"), GENERAL("General")
 }
 
-enum class Motor(val titulo: String) { LOCAL("IA local (tu PC)"), CLAUDE("Claude (en la nube)"), NANO("Gemini Nano (en el teléfono)") }
+enum class Motor(val titulo: String) { LOCAL("IA local (tu PC)"), CLAUDE("Claude (en la nube)"), NANO("Gemini Nano (en el teléfono)"), QWEN("Qwen · Alibaba Cloud") }
 
 data class IaConfig(
     val modo: ModoIa = ModoIa.APAGADO,
@@ -52,11 +52,12 @@ data class IaConfig(
     val intensidad: Intensidad = Intensidad.EQUILIBRADO,
     val areas: Set<Area> = Area.entries.toSet(),
     val topeSemanal: Int = 500_000,
-    val estrategiaSonnet: Boolean = false
+    val estrategiaSonnet: Boolean = false,
+    val qwen: EstadoQwen = EstadoQwen()
 ) {
     val localListo get() = localUrl.isNotBlank() && localToken.isNotBlank()
     val claudeListo get() = claudeKey.isNotBlank()
-    fun listo(m: Motor) = when (m) { Motor.LOCAL -> localListo; Motor.CLAUDE -> claudeListo; Motor.NANO -> true }
+    fun listo(m: Motor) = when (m) { Motor.LOCAL -> localListo; Motor.CLAUDE -> claudeListo; Motor.NANO -> true; Motor.QWEN -> qwen.listo }
 }
 
 /** (id del modelo en la API, nombre para mostrar) */
@@ -86,6 +87,9 @@ class IaStore(private val ctx: Context) {
         val usoSemana = stringPreferencesKey("uso_semana")
         val usoTokens = androidx.datastore.preferences.core.longPreferencesKey("uso_tokens")
         val ig = stringPreferencesKey("marca_instagram")
+        val pexels = stringPreferencesKey("pexels_key_cifrada")
+        val qwen = stringPreferencesKey("qwen_estado")
+        val qwenLlaves = stringPreferencesKey("qwen_llaves_cifradas")
     }
 
     val config: Flow<IaConfig> = ctx.iaStore.data.map { p ->
@@ -99,7 +103,8 @@ class IaStore(private val ctx: Context) {
             intensidad = p[K.intensidad]?.let { runCatching { Intensidad.valueOf(it) }.getOrNull() } ?: Intensidad.EQUILIBRADO,
             areas = p[K.areas]?.split(",")?.mapNotNull { n -> Area.entries.firstOrNull { it.name == n } }?.toSet() ?: Area.entries.toSet(),
             topeSemanal = p[K.tope] ?: 500_000,
-            estrategiaSonnet = p[K.sonnet] ?: false
+            estrategiaSonnet = p[K.sonnet] ?: false,
+            qwen = leerQwen(p)
         )
     }
 
@@ -129,6 +134,55 @@ class IaStore(private val ctx: Context) {
         val previo = if (it[K.usoSemana] == s) it[K.usoTokens] ?: 0L else 0L
         it[K.usoSemana] = s; it[K.usoTokens] = previo + tokens
     }
+
+    // ---------- Alibaba Cloud (Qwen) ----------
+
+    private val gson = com.google.gson.Gson()
+    private val tipoLlaves = object : com.google.gson.reflect.TypeToken<Map<String, String>>() {}.type
+
+    private fun leerQwen(p: Preferences): EstadoQwen {
+        val cifradas: Map<String, String> = p[K.qwenLlaves]?.let { runCatching { gson.fromJson<Map<String, String>>(it, tipoLlaves) }.getOrNull() } ?: emptyMap()
+        return EstadoQwen.deJson(p[K.qwen], cifradas.mapNotNull { (id, c) -> Boveda.abrir(c)?.let { id to it } }.toMap())
+    }
+
+    val qwen: Flow<EstadoQwen> = ctx.iaStore.data.map { leerQwen(it) }
+    suspend fun qwenActual(): EstadoQwen = qwen.first()
+
+    /** Cambia el estado de Qwen de forma atómica (varias tareas pueden anotar uso a la vez). */
+    private suspend fun editarQwen(f: (EstadoQwen) -> EstadoQwen) = ctx.iaStore.edit { p ->
+        val antes = leerQwen(p)
+        val nuevo = f(antes)
+        p[K.qwen] = nuevo.aJson()
+        if (nuevo.cuentas.map { it.id to it.key } != antes.cuentas.map { it.id to it.key })
+            p[K.qwenLlaves] = gson.toJson(nuevo.cuentas.filter { it.key.isNotBlank() }.associate { it.id to Boveda.cerrar(it.key) })
+    }
+
+    suspend fun qwenActivo(on: Boolean) = editarQwen { it.copy(activo = on) }
+    suspend fun qwenAgregar(nombre: String, region: RegionQwen, key: String) = editarQwen { e ->
+        val cuenta = CuentaQwen(java.util.UUID.randomUUID().toString().take(8), nombre.trim().ifBlank { "Cuenta ${e.cuentas.size + 1}" }, region, key.trim())
+        e.copy(activo = true, cuentas = e.cuentas + cuenta, cuentaActiva = cuenta.id)
+    }
+    suspend fun qwenUsar(id: String) = editarQwen { it.copy(cuentaActiva = id, ultimo = emptyMap()) }
+    suspend fun qwenQuitar(id: String) = editarQwen { e ->
+        val resto = e.cuentas.filter { it.id != id }
+        e.copy(cuentas = resto, cuentaActiva = if (e.cuentaActiva == id) resto.firstOrNull()?.id else e.cuentaActiva,
+            agotados = e.agotados - id, noDisponibles = e.noDisponibles - id, uso = e.uso - id, activo = e.activo && resto.isNotEmpty())
+    }
+    suspend fun qwenModelos(t: Tarea, lista: List<String>) = editarQwen { it.copy(modelos = it.modelos + (t to lista.ifEmpty { t.defecto })) }
+    /** Olvida qué modelos se agotaron en la cuenta (por si se recargó saldo o se apagó «Solo cuota gratis»). */
+    suspend fun qwenReintentar(id: String) = editarQwen { it.copy(agotados = it.agotados - id, noDisponibles = it.noDisponibles - id) }
+    suspend fun qwenMarcar(cuenta: String, modelo: String, agotado: Boolean) = editarQwen { e ->
+        if (agotado) e.copy(agotados = e.agotados + (cuenta to (e.agotados[cuenta].orEmpty() + modelo)))
+        else e.copy(noDisponibles = e.noDisponibles + (cuenta to (e.noDisponibles[cuenta].orEmpty() + modelo)))
+    }
+    suspend fun qwenUso(cuenta: String, t: Tarea, modelo: String, tokens: Long) = editarQwen { e ->
+        val deCuenta = e.uso[cuenta].orEmpty()
+        e.copy(uso = e.uso + (cuenta to (deCuenta + (modelo to (deCuenta[modelo] ?: 0L) + tokens))), ultimo = e.ultimo + (t to modelo))
+    }
+
+    /** Llave gratis de Pexels para buscar fotos de mejor calidad (opcional; sin ella se usa Openverse). */
+    val pexels: Flow<String> = ctx.iaStore.data.map { p -> p[K.pexels]?.let { Boveda.abrir(it) } ?: "" }
+    suspend fun pexels(key: String) = ctx.iaStore.edit { if (key.isBlank()) it.remove(K.pexels) else it[K.pexels] = Boveda.cerrar(key.trim()) }
 
     /** WhatsApp e Instagram que salen en los anuncios. */
     val contacto: Flow<Pair<String, String>> = ctx.iaStore.data.map { (it[K.tel] ?: "") to (it[K.ig] ?: "") }

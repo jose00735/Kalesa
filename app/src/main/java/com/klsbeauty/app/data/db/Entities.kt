@@ -50,7 +50,9 @@ data class VisitEntity(
     val tip: Long = 0L,
     val rating: Int = 5,
     val staffId: Long? = null,
-    val notes: String = ""
+    val notes: String = "",
+    /** Si el servicio se tomó de una membresía: su id. El precio es la parte del plan que vale esa sesión. */
+    val membresiaId: Long? = null
 )
 
 @Entity(tableName = "citas", indices = [Index(value = ["startMillis"])])
@@ -223,6 +225,10 @@ data class SolicitudEntity(
         const val CONTACTO = "CONTACTO"
         const val PREGUNTA = "PREGUNTA"
         const val PROMO = "PROMO"
+        /** Plan de membresía propuesto por el gerente: la dueña lo revisa en el formulario y lo guarda. */
+        const val PLAN = "PLAN"
+        /** Salir de la demostración: se confirma y se borran los datos inventados. */
+        const val REAL = "REAL"
     }
 }
 
@@ -264,4 +270,80 @@ data class EstrategiaEntity(
         val COLUMNAS = listOf(IDEA, EN_CURSO, HECHA)
         fun nombre(c: String) = when (c) { IDEA -> "Ideas"; EN_CURSO -> "En curso"; HECHA -> "Hechas"; else -> "Descartadas" }
     }
+}
+
+
+/** Plan de membresía que vende el salón: precio por periodo y servicios incluidos (en [PlanItemEntity]). */
+@Entity(tableName = "planes")
+data class PlanEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val nombre: String,
+    val precio: Long,
+    val vigenciaDias: Int = 30,
+    val beneficio: String = "",
+    val activo: Boolean = true,
+    val creado: Long = System.currentTimeMillis()
+)
+
+/** Cuántas veces por periodo incluye un plan cada servicio. */
+@Entity(tableName = "plan_items", indices = [Index(value = ["planId"]), Index(value = ["planId", "serviceId"], unique = true)])
+data class PlanItemEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val planId: Long,
+    val serviceId: Long,
+    val cantidad: Int = 1
+)
+
+/** Una clienta inscrita a un plan. El periodo vigente va de [periodoInicio] a [vence] (días epoch). */
+@Entity(tableName = "membresias", indices = [Index(value = ["clientId"]), Index(value = ["planId"]), Index(value = ["estado"])])
+data class MembresiaEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val clientId: Long,
+    val planId: Long,
+    val inicio: Long,
+    val periodoInicio: Long,
+    val vence: Long,
+    val estado: String = ACTIVA,
+    val notas: String = ""
+) {
+    companion object {
+        const val ACTIVA = "ACTIVA"
+        const val CANCELADA = "CANCELADA"
+    }
+}
+
+/** Cada cobro de una membresía (inscripción o renovación) con el periodo que paga. */
+@Entity(tableName = "membresia_pagos", indices = [Index(value = ["membresiaId"]), Index(value = ["day"])])
+data class MembresiaPagoEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val membresiaId: Long,
+    val day: Long,
+    val monto: Long,
+    val desde: Long,
+    val hasta: Long,
+    val nota: String = ""
+)
+
+/** Un día de conversación con el gerente. La pantalla muestra solo el de hoy; los demás quedan como historial. */
+@Entity(tableName = "chat_dias", indices = [Index(value = ["dia"], unique = true)])
+data class ChatDiaEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val dia: Long,
+    val titulo: String = "",
+    val mensajes: Int = 0,
+    val ultimo: Long = System.currentTimeMillis()
+)
+
+/** Un mensaje del chat con el gerente (solo lo que se ve: lo de la dueña y lo del gerente). */
+@Entity(tableName = "chat_mensajes", indices = [Index(value = ["diaId"]), Index(value = ["at"])],
+    foreignKeys = [androidx.room.ForeignKey(entity = ChatDiaEntity::class, parentColumns = ["id"], childColumns = ["diaId"], onDelete = androidx.room.ForeignKey.CASCADE)])
+data class ChatMensajeEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val diaId: Long,
+    val at: Long = System.currentTimeMillis(),
+    val rol: String,
+    val texto: String,
+    val error: Boolean = false
+) {
+    companion object { const val DUENA = "user"; const val GERENTE = "assistant" }
 }

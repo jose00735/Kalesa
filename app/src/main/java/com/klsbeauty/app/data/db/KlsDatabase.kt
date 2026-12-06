@@ -12,9 +12,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ServiceEntity::class, ClientEntity::class, VisitEntity::class, AppointmentEntity::class,
         ProductEntity::class, FixedCostEntity::class, ExpenseEntity::class, InvestmentEntity::class,
         ChecklistItemEntity::class, MarketPriceEntity::class, LaborRefEntity::class, StaffEntity::class,
-        PhotoEntity::class, ChangeEntity::class, SolicitudEntity::class, NotaGerente::class, EstrategiaEntity::class
+        PhotoEntity::class, ChangeEntity::class, SolicitudEntity::class, NotaGerente::class, EstrategiaEntity::class,
+        PlanEntity::class, PlanItemEntity::class, MembresiaEntity::class, MembresiaPagoEntity::class,
+        ChatDiaEntity::class, ChatMensajeEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class KlsDatabase : RoomDatabase() {
@@ -34,6 +36,9 @@ abstract class KlsDatabase : RoomDatabase() {
     abstract fun solicitudes(): SolicitudDao
     abstract fun notas(): NotaDao
     abstract fun estrategias(): EstrategiaDao
+    abstract fun planes(): PlanDao
+    abstract fun membresias(): MembresiaDao
+    abstract fun chat(): ChatDao
 
     companion object {
         const val NAME = "kls_beauty.db"
@@ -76,9 +81,32 @@ abstract class KlsDatabase : RoomDatabase() {
             }
         }
 
+        /** v5 → v6: membresías (planes, inscritas, cobros y sesiones usadas) y el chat diario con el gerente. */
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `visitas` ADD COLUMN `membresiaId` INTEGER")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `planes` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `nombre` TEXT NOT NULL, `precio` INTEGER NOT NULL, `vigenciaDias` INTEGER NOT NULL, `beneficio` TEXT NOT NULL, `activo` INTEGER NOT NULL, `creado` INTEGER NOT NULL)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `plan_items` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `planId` INTEGER NOT NULL, `serviceId` INTEGER NOT NULL, `cantidad` INTEGER NOT NULL)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_plan_items_planId` ON `plan_items` (`planId`)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_plan_items_planId_serviceId` ON `plan_items` (`planId`, `serviceId`)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `membresias` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `clientId` INTEGER NOT NULL, `planId` INTEGER NOT NULL, `inicio` INTEGER NOT NULL, `periodoInicio` INTEGER NOT NULL, `vence` INTEGER NOT NULL, `estado` TEXT NOT NULL, `notas` TEXT NOT NULL)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_membresias_clientId` ON `membresias` (`clientId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_membresias_planId` ON `membresias` (`planId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_membresias_estado` ON `membresias` (`estado`)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `membresia_pagos` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `membresiaId` INTEGER NOT NULL, `day` INTEGER NOT NULL, `monto` INTEGER NOT NULL, `desde` INTEGER NOT NULL, `hasta` INTEGER NOT NULL, `nota` TEXT NOT NULL)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_membresia_pagos_membresiaId` ON `membresia_pagos` (`membresiaId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_membresia_pagos_day` ON `membresia_pagos` (`day`)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `chat_dias` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `dia` INTEGER NOT NULL, `titulo` TEXT NOT NULL, `mensajes` INTEGER NOT NULL, `ultimo` INTEGER NOT NULL)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_chat_dias_dia` ON `chat_dias` (`dia`)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `chat_mensajes` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `diaId` INTEGER NOT NULL, `at` INTEGER NOT NULL, `rol` TEXT NOT NULL, `texto` TEXT NOT NULL, `error` INTEGER NOT NULL, FOREIGN KEY(`diaId`) REFERENCES `chat_dias`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_chat_mensajes_diaId` ON `chat_mensajes` (`diaId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_chat_mensajes_at` ON `chat_mensajes` (`at`)")
+            }
+        }
+
         fun build(context: Context): KlsDatabase =
             Room.databaseBuilder(context.applicationContext, KlsDatabase::class.java, NAME)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .build()
     }
 }

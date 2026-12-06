@@ -51,7 +51,7 @@ object Tablas {
             "clientId" to Campo("Clienta", TipoCampo.CLIENTA),
             "day" to fecha("Fecha"), "price" to dinero("Precio cobrado"), "tip" to dinero("Propina"),
             "rating" to t("Calificación"), "staffId" to Campo("Atendió", TipoCampo.PERSONA),
-            "notes" to t("Notas"), "id" to oculto
+            "notes" to t("Notas"), "membresiaId" to t("Membresía usada"), "id" to oculto
         ),
         id = { it.id },
         titulo = { e, n -> "Venta · ${n.servicio(e.serviceId)} · ${n.clienta(e.clientId)}" },
@@ -242,9 +242,59 @@ object Tablas {
         obligatorio = { _, _ -> true }
     )
 
+    val planes = Tabla(
+        "planes", "Membresías", PlanEntity::class.java,
+        campos(
+            "nombre" to t("Plan"), "precio" to dinero("Precio por periodo"), "vigenciaDias" to t("Días por periodo"),
+            "beneficio" to t("Beneficio"), "activo" to bool("Se vende"), "creado" to oculto, "id" to oculto
+        ),
+        id = { it.id },
+        titulo = { e, _ -> "Plan · ${e.nombre}" },
+        leer = { r, id -> r.planes.get(id) },
+        escribir = { r, e -> r.planes.upsert(e) },
+        eliminar = { r, e -> r.planes.delete(e) },
+        obligatorio = { a, c -> a == Accion.BORRAR || (a == Accion.EDITAR && "precio" in c) }
+    )
+
+    val planItems = Tabla(
+        "plan_items", "Membresías", PlanItemEntity::class.java,
+        campos("serviceId" to Campo("Servicio", TipoCampo.SERVICIO), "cantidad" to t("Veces por periodo"), "planId" to oculto, "id" to oculto),
+        id = { it.id },
+        titulo = { e, n -> "Plan incluye · ${n.servicio(e.serviceId)}" },
+        leer = { r, id -> r.planes.item(id) },
+        escribir = { r, e -> r.planes.upsertItem(e) },
+        eliminar = { r, e -> r.planes.deleteItem(e) },
+        obligatorio = { _, _ -> false }
+    )
+
+    val membresias = Tabla(
+        "membresias", "Membresías", MembresiaEntity::class.java,
+        campos(
+            "clientId" to Campo("Clienta", TipoCampo.CLIENTA), "estado" to t("Estado"), "inicio" to fecha("Inscrita desde"),
+            "periodoInicio" to fecha("Periodo desde"), "vence" to fecha("Vence"), "notas" to t("Notas"), "planId" to oculto, "id" to oculto
+        ),
+        id = { it.id },
+        titulo = { e, n -> "Membresía · ${n.clienta(e.clientId)}" },
+        leer = { r, id -> r.membresias.get(id) },
+        escribir = { r, e -> r.membresias.upsert(e) },
+        eliminar = { r, e -> r.membresias.delete(e) }
+    )
+
+    val pagosMembresia = Tabla(
+        "membresia_pagos", "Membresías", MembresiaPagoEntity::class.java,
+        campos("day" to fecha("Fecha"), "monto" to dinero("Monto"), "desde" to fecha("Paga desde"), "hasta" to fecha("Hasta"), "nota" to t("Nota"), "membresiaId" to oculto, "id" to oculto),
+        id = { it.id },
+        titulo = { e, _ -> "Cobro de membresía · ${com.klsbeauty.app.domain.Fmt.money(e.monto)}" },
+        leer = { r, id -> r.membresias.pago(id) },
+        escribir = { r, e -> r.membresias.upsertPago(e) },
+        eliminar = { r, e -> r.membresias.deletePago(e) },
+        obligatorio = { a, _ -> a == Accion.BORRAR || a == Accion.EDITAR }
+    )
+
     val todas: List<Tabla<*>> = listOf(
         servicios, clientas, ventas, citas, inventario, gastosFijos, gastos,
-        inversion, ruta, precios, sueldos, equipo, fotos, ajustes
+        inversion, ruta, precios, sueldos, equipo, fotos, ajustes,
+        planes, planItems, membresias, pagosMembresia
     )
 
     private val porClave: Map<String, Tabla<*>> = todas.associateBy { it.clave }

@@ -15,6 +15,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.klsbeauty.app.AppContainer
+import com.klsbeauty.app.data.Membresias
 import com.klsbeauty.app.data.Tablas
 import com.klsbeauty.app.data.db.VisitEntity
 import com.klsbeauty.app.domain.Fmt
@@ -75,7 +76,7 @@ fun SalesScreen(c: AppContainer) {
                         Text(b.clients.firstOrNull { it.id == v.clientId }?.name ?: "Sin registrar", Modifier.weight(1f), color = Kls.Azul, style = MaterialTheme.typography.titleMedium)
                         Text(Fmt.money(v.price), color = Kls.Texto, style = MaterialTheme.typography.titleMedium)
                     }
-                    Text("${b.serviceMap[v.serviceId]?.name ?: "Servicio"} · ${Fmt.day(v.day)}" + if (v.tip > 0) " · propina ${Fmt.money(v.tip)}" else "", color = Kls.Gris, fontSize = 13.sp)
+                    Text("${b.serviceMap[v.serviceId]?.name ?: "Servicio"} · ${Fmt.day(v.day)}" + (if (v.tip > 0) " · propina ${Fmt.money(v.tip)}" else "") + (if (v.membresiaId != null) " · de membresía" else ""), color = Kls.Gris, fontSize = 13.sp)
                     Row {
                         TextButton(onClick = { editando = v }) { Text("Editar", color = Kls.Azul) }
                         TextButton(onClick = { borrar = v }) { Text("Borrar", color = Kls.NoTexto) }
@@ -97,11 +98,29 @@ fun SalesScreen(c: AppContainer) {
             FieldSpec("fecha", "Fecha", Fmt.day(v?.day ?: LocalDate.now().toEpochDay()), FieldType.DATE),
             FieldSpec("calif", "Calificación de la clienta (1 a 5)", (v?.rating ?: 5).toString(), FieldType.INT),
             FieldSpec("staff", "Atendió", b.staff.firstOrNull { it.id == v?.staffId }?.name ?: YO, FieldType.SELECT, listOf(YO) + b.staff.filter { it.active }.map { it.name }),
-            FieldSpec("notas", "Notas (diseño, extras, gustos nuevos)", v?.notes.orEmpty(), FieldType.MULTILINE)
+            FieldSpec("notas", "Notas (diseño, extras, gustos nuevos)", v?.notes.orEmpty(), FieldType.MULTILINE),
+            FieldSpec("membresia", "Lo tomó de su membresía", (v?.membresiaId != null).toString(), FieldType.SWITCH)
         ), { nueva = false; editando = null }) { f ->
             val sv = b.services.firstOrNull { it.name == f["servicio"] } ?: run { toast(ctx, "Elige un servicio"); return@FormDialog }
             val dia = Fmt.parseDay(f["fecha"].orEmpty()) ?: run { toast(ctx, "Fecha no válida"); return@FormDialog }
-            guardar(v, (v ?: VisitEntity(serviceId = sv.id, day = dia, price = sv.price)).copy(
+            val clienteId = b.clients.firstOrNull { it.name == f["cliente"] }?.id
+            if (f["membresia"] == "true") {
+                // De membresía: no se cobra aparte; la venta vale la parte del plan que corresponde a esa sesión.
+                scope.launch {
+                    val mismo = v?.membresiaId != null && v.serviceId == sv.id && v.clientId == clienteId
+                    val m = if (mismo) c.repo.membresias.get(v!!.membresiaId!!)?.let { mm -> Membresias.estados(c.repo).firstOrNull { it.m.id == mm.id } }
+                        else Membresias.cubre(c.repo, clienteId, sv.id, dia)
+                    val pl = m?.plan
+                    if (m == null || pl == null) { toast(ctx, "Esa clienta no tiene una membresía vigente con ${sv.name} disponible ese día"); return@launch }
+                    guardar(v, (v ?: VisitEntity(serviceId = sv.id, day = dia, price = 0L)).copy(
+                        clientId = clienteId, serviceId = sv.id, day = dia, price = Membresias.valorSesion(pl, m.items, b.serviceMap, sv.id),
+                        tip = Fmt.parseLong(f["propina"].orEmpty()), rating = (f["calif"]?.toIntOrNull() ?: 5).coerceIn(1, 5),
+                        staffId = b.staff.firstOrNull { it.name == f["staff"] }?.id, notes = f["notas"].orEmpty(), membresiaId = m.m.id))
+                    toast(ctx, "Tomado de ${pl.nombre} ✓")
+                }
+                return@FormDialog
+            }
+            guardar(v, (v ?: VisitEntity(serviceId = sv.id, day = dia, price = sv.price)).copy(membresiaId = null,
                 clientId = b.clients.firstOrNull { it.name == f["cliente"] }?.id, serviceId = sv.id, day = dia,
                 price = f["precio"]?.takeIf { it.isNotBlank() }?.let { Fmt.parseLong(it) } ?: sv.price,
                 tip = Fmt.parseLong(f["propina"].orEmpty()), rating = (f["calif"]?.toIntOrNull() ?: 5).coerceIn(1, 5),

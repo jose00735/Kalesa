@@ -43,9 +43,22 @@ fun DashboardScreen(c: AppContainer, nav: NavHostController) {
     val ticketRef = if (m.ticket > 0) m.ticket else b.services.map { it.price }.average().takeIf { !it.isNaN() } ?: 1.0
     val dias = b.s.workDaysMonth.coerceAtLeast(1)
     val es = Locale("es", "CO")
+    val aviso = rememberAviso(c)
+    val recorrido by c.settings.recorridoPendiente.collectAsState(initial = false)
+    val visto by c.settings.avisoVisto.collectAsState(initial = Long.MAX_VALUE)
+    var verAviso by remember { mutableStateOf(false) }
+    var yaSalto by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    // El aviso salta solo una vez por sesión: si hay algo nuevo desde la última vez o si hoy aún no se vio.
+    LaunchedEffect(aviso != null, recorrido, visto) {
+        val a = aviso ?: return@LaunchedEffect
+        if (recorrido || yaSalto || visto == Long.MAX_VALUE || !a.hayAlgo) return@LaunchedEffect
+        val hoyIni = LocalDate.now().atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        if (a.novedad > visto || visto < hoyIni) { yaSalto = true; verAviso = true }
+    }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         PageHeader(b.s.businessName, "Hola, ${firstName(nombre)}")
+        aviso?.let { a -> TarjetaGerente(a) { verAviso = true } }
         activos.forEach { w ->
             when (w) {
                 WidgetType.PENDIENTES -> KlsCard(onClick = { nav.navigate("pendientes") }) {
@@ -148,6 +161,10 @@ fun DashboardScreen(c: AppContainer, nav: NavHostController) {
             }
         }
         TextButton(onClick = { editar = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("Personalizar el panel", color = Kls.Oro) }
+    }
+    if (recorrido) RecorridoDialog(c, nav) {}
+    else if (verAviso) aviso?.let { a ->
+        AvisoGerenteDialog(c, a, nav) { verAviso = false; scope.launch { c.settings.setAvisoVisto(System.currentTimeMillis()) } }
     }
     if (editar) {
         val sel = remember { mutableStateListOf<WidgetType>().apply { addAll(activos) } }

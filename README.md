@@ -2,7 +2,7 @@
 
 App Android (Kotlin + Jetpack Compose) de gestión para el salón Kalesa: agenda, clientas, ventas, inventario, finanzas, historial con deshacer y reportes.
 
-- Paquete: `com.klsbeauty.app` · versión 1.4 (versionCode 6)
+- Paquete: `com.klsbeauty.app` · versión 1.10 (versionCode 12)
 - minSdk 26 · targetSdk 35 · Room · DataStore · WorkManager
 
 > **Estado:** código fuente reconstruido a partir del APK 1.4, el manual en PDF y el kit de marca (el original se perdió). Compila y genera el APK. Es una reconstrucción fiel en funciones, textos y estilo, **no** una copia byte a byte: el diseño fino de cada pantalla puede diferir un poco del original y falta comparar en un dispositivo real.
@@ -13,16 +13,24 @@ App Android (Kotlin + Jetpack Compose) de gestión para el salón Kalesa: agenda
 - Panel general configurable, Agenda, Clientas (ficha y fotos), Ventas, Pendientes
 - Inventario, Finanzas, Retención GRR/NRR, Servicios y precios, Equipo, Mercado
 - Ruta del negocio (11 etapas), Inversión, Reportes PDF y CSV, Glosario
+- **Membresías**: planes con servicios incluidos por periodo y revisión de margen, clientas inscritas, cobros y renovaciones, sesiones usadas (desde Membresías o marcando la venta como «de su membresía») e ingreso fijo mensual. Cada sesión usada entra a Ventas con la parte del plan que le corresponde. El gerente arma planes preguntando en el chat y la dueña los revisa y guarda.
 - Historial de cambios con deshacer y «Volver atrás» (7 días), backups automáticos y restauración
 
 ## Inteligencia artificial (opcional)
 
 - **Modo** en Ajustes → Inteligencia artificial: *Apagado*, *Asistente* (responde en el chat) o *Gerente automático* (revisa el negocio en la mañana, al mediodía y al cierre y asigna pedidos: compras, reporte del día, confirmar citas, escribir a clientas en riesgo).
-- **Motores intercambiables**: IA local en la PC ([`estacion/`](estacion/), Windows, llama.cpp + Vulkan, Qwen 3.6 35B-A3B), **Claude** (asistente guiado para crear la cuenta, recargar saldo y pegar la llave) o **Gemini Nano** en el teléfono (por defecto para anuncios).
+- **Motores intercambiables**: IA local en la PC ([`estacion/`](estacion/), Windows, llama.cpp + Vulkan, Qwen 3.6 35B-A3B), **Claude** (asistente guiado para crear la cuenta, recargar saldo y pegar la llave) o **Gemini Nano** en el teléfono (por defecto para anuncios), o **Qwen en Alibaba Cloud**.
+- **Primer inicio**: arranque en 3 pasos (conectar un motor de IA, contar en qué punto está el negocio, empezar) y un **recorrido** con el gerente: cómo está el negocio hoy y la lista de lo que aún no tiene claro (temas «por aclarar» que salen de los datos y se cierran solos o conversando). El gerente siempre dice qué queda por aclarar.
+- **Aviso del gerente en el panel**: tarjeta fija y un diálogo que salta una vez por sesión cuando hay algo nuevo: pedidos pendientes, su última nota, temas por aclarar y secciones olvidadas.
+- **Demostración**: opción discreta en el arranque y en Ajustes que carga un salón inventado con 6 meses de historia, hoy en su punto de equilibrio. Se sale diciéndole al gerente que ahora va en serio (pide confirmar) o desde Ajustes / la franja superior. Si había datos, antes se guarda un backup.
+- **Acompañamiento de uso (CSM)**: la app registra qué días se abre cada sección y lo compara con una frecuencia esperada (Ventas y Agenda cada 2 días, Inventario semanal, Reportes mensual…). El gerente recuerda una sección olvidada por día, explicando para qué sirve.
+- **Fotos reales en los anuncios**: interruptor «Incluir imagen» en el Estudio. La IA sugiere búsquedas (o salen fijas según el servicio), la app trae fotos libres de Openverse (CC0, dominio público y CC BY) o de Pexels con llave gratis, y la dueña elige en un carrusel. Promoción (foto en el arco), Aviso (círculo), Frase (foto a sangre con velo azul) y Servicio la muestran; cuando la licencia pide crédito va en vertical en el borde y en el texto de la publicación.
+- **Alibaba Cloud (Qwen)**: varias cuentas (una activa), interruptor para apagar la integración y una lista de modelos por tarea (gerente: medianos con herramientas; anuncios: pequeños y rápidos; plan semanal: el más capaz). Cuando un modelo agota su cuota gratis (`AllocationQuota.FreeTierOnly`, con «Free quota only» encendido en la consola) se anota y se pasa al siguiente; si se acaban todos, sigue la PC emparejada.
 - El gerente solo **consulta** datos (cifras y primeros nombres) y **crea pedidos**; nunca cambia la base de datos. Lo que hace la dueña al responder (p. ej. registrar una compra) queda en el Historial y se puede deshacer.
-- **Estudio de marca**: plantillas del Kit Gráfico (publicación 1080×1350, historia/estado 1080×1920, afiche A5 en PDF) con el logo, la corona y los fondos del kit. Lo que redacta la IA pasa por reglas de marca (largo, sin emojis en el diseño, sin mayúsculas sostenidas, vocabulario) y los descuentos se revisan contra el margen del servicio. Comparte directo a Instagram o WhatsApp.
+- **Estudio de marca**: plantillas del Kit Gráfico (publicación 1080×1350, historia/estado 1080×1920, afiche A5 en PDF) con el logo, la corona y los fondos del kit. Incluye **carta de servicios** (hasta 8 con foto o ilustración dorada y precio), **servicio destacado** en el arco del kit y **membresía**, más ideas de anuncios armadas con los datos (más vendidos, por categoría, planes). Cada servicio puede tener su foto (entra en los backups). Lo que redacta la IA pasa por reglas de marca (largo, sin emojis en el diseño, sin mayúsculas sostenidas, vocabulario) y los descuentos se revisan contra el margen del servicio. Comparte directo a Instagram o WhatsApp.
 - **Gerente experimentado**: maneja Finanzas y cuota, Mercadeo, Clientas, Agenda, Inventario y Equipo (cada área se puede apagar). Calcula cuántos servicios faltan para el punto de equilibrio y la meta del mes, hace una ronda cada mañana y un plan semanal los lunes, pregunta lo que los datos no dicen, propone promociones (bloqueadas si hacen perder plata) y mide sus resultados. Tiene memoria (bitácora).
 - **Ruta, calendario y tablero de estrategias**: el gerente sabe en qué etapa de la *Ruta del negocio* van y qué tareas faltan; conoce el calendario comercial colombiano (Madre, Amor y Amistad, Semana Santa, primas de junio y diciembre, quincenas, temporadas turísticas de Santa Marta, grados, Halloween, cuesta de enero) y una semana antes de cada campaña la pone en el tablero. El tablero **Estrategias** (menú semanal) tiene columnas Ideas → En curso → Hechas, cada tarjeta con cómo se mide y su resultado; el gerente y la dueña las mueven, y se pueden importar 15 estrategias probadas para salones.
+- **Chat estilo WhatsApp** con el gerente: burbujas con hora y vistos, «escribiendo…», la barra de escribir sube con el teclado. Cada día empieza limpio y las conversaciones quedan guardadas por día (Días anteriores).
 - **Intensidad** (Ligero, Equilibrado, Detallista) para moderar cuántos pedidos crea al día, y **tope semanal de tokens** para Claude.
 - **WhatsApp**: diseño listo para hablar con el gerente por WhatsApp ([docs/whatsapp-gerente.md](docs/whatsapp-gerente.md)); falta montar el relay.
 - La llave de Claude y el emparejamiento con la PC se guardan cifrados (Android Keystore) y no van en los backups.
@@ -36,6 +44,10 @@ App Android (Kotlin + Jetpack Compose) de gestión para el salón Kalesa: agenda
 
 ## Compilar
 
+Versión de producción (firmada), sale como `app/build/outputs/apk/release/Kalesa-<versión>.apk`:
+
 ```
-./gradlew assembleDebug
+./gradlew assembleRelease
 ```
+
+La firma se lee de `keystore.properties` (en la raíz del proyecto o en `~/.kalesa/`), que **no** va al repositorio. Sin esa llave no se pueden publicar actualizaciones que instalen encima: guárdala con copia.

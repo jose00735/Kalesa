@@ -187,9 +187,21 @@ val HERRAMIENTAS_GERENTE = listOf(
         esquema("titulo" to "Nombre corto", "descripcion" to "Qué se hará y por qué", "area" to AREAS_TXT, "como_medir" to "Cómo sabremos si funcionó")),
     Herramienta("mover_estrategia", "Mueve una estrategia del tablero: EN_CURSO cuando arranca, HECHA cuando termina (con su resultado), DESCARTADA si no conviene.",
         esquema("id" to "Número de la estrategia", "columna" to "IDEA, EN_CURSO, HECHA o DESCARTADA", "resultado" to "Qué pasó o por qué se mueve", requeridos = listOf("id", "columna"))),
+    Herramienta("membresias", "Membresías: planes con lo que incluyen y su margen, clientas inscritas, ingreso fijo mensual, cobrado este mes, sesiones usadas y las que vencen en 7 días.", esquema()),
+    Herramienta("proponer_plan", "Propone un plan de membresía ya conversado con la dueña. La app revisa el margen; si pierde plata lo rechaza y te dice el precio mínimo. La dueña lo revisa en el formulario y lo guarda.",
+        esquema("nombre" to "Nombre corto del plan", "precio" to "Precio por periodo en pesos, número", "dias" to "Días por periodo (30 = mensual)",
+            "incluye" to "Servicios y veces por periodo, separados por coma. Ej: '2 x Manicure semipermanente, 1 x Diseño de cejas'",
+            "beneficio" to "Beneficio extra (diseño incluido, prioridad en agenda…) o vacío", requeridos = listOf("nombre", "precio", "incluye"))),
     Herramienta("proponer_promocion", "Propone una promoción. La app revisa que el descuento no haga perder plata; si se pasa, te dice el máximo. La dueña la aprueba y se arma el anuncio con la marca.",
         esquema("servicio" to "Nombre del servicio", "descuento" to "Porcentaje, número", "vigencia" to "Por ejemplo 'solo hoy', 'martes y miércoles', 'esta semana'",
-            "objetivo" to "Para qué: llenar huecos, recuperar clientas, subir ticket…"))
+            "objetivo" to "Para qué: llenar huecos, recuperar clientas, subir ticket…")),
+    Herramienta("por_aclarar", "Lo que todavía no tienes claro del negocio (temas abiertos con su número y por qué importan). Revísalo en el recorrido y cuando la dueña pregunte qué falta.", esquema()),
+    Herramienta("aclarado", "Cierra un tema por aclarar cuando la dueña ya te lo contó, guardando lo que quedó claro en tu bitácora.",
+        esquema("id" to "Número del tema", "lo_que_quedo" to "Lo que quedó claro, en una o dos frases")),
+    Herramienta("agregar_por_aclarar", "Anota algo del negocio que no sabes y necesitas que la dueña te aclare (no lo que ya responden los datos).",
+        esquema("tema" to "El tema, corto (ej: 'Horario de los sábados')", "area" to AREAS_TXT)),
+    Herramienta("uso_de_la_app", "Cómo usa la dueña la app: cuántos días abrió cada sección en 30 días frente a lo esperado y cuáles están atrasadas.", esquema()),
+    Herramienta("empezar_en_serio", "Solo en modo demostración: cuando la dueña diga que ahora va en serio con su negocio real. La app le pide confirmar y borra los datos de prueba.", esquema())
 )
 
 private fun numero(l: Llamada, k: String, def: Int) = l.args.get(k)?.asString?.filter { it.isDigit() }?.toIntOrNull() ?: def
@@ -267,6 +279,8 @@ suspend fun ejecutarHerramienta(c: AppContainer, l: Llamada): String {
                 }
             }
         }
+        "membresias" -> com.klsbeauty.app.data.Membresias.resumen(c.repo).toString()
+        "proponer_plan" -> proponerPlan(c, l)
         "ruta_del_negocio" -> resumenRuta(c).second
         "calendario_comercial" -> JsonArray().apply {
             Calendario.proximas(dias = numero(l, "dias", 60)).forEach { f -> add(JsonObject().apply {
@@ -302,8 +316,60 @@ suspend fun ejecutarHerramienta(c: AppContainer, l: Llamada): String {
             c.repo.notas.upsert(NotaGerente(tipo = if (col == "HECHA") "RESULTADO" else "DECISION", area = e.area, texto = "Estrategia «${e.titulo}» → ${com.klsbeauty.app.data.db.EstrategiaEntity.nombre(col)}" + if (res.isNotBlank()) ": $res" else ""))
             "Estrategia #$id movida a ${com.klsbeauty.app.data.db.EstrategiaEntity.nombre(col)}"
         }
+        "por_aclarar" -> {
+            com.klsbeauty.app.data.Aclarar.revisar(c)
+            val l0 = com.klsbeauty.app.data.Aclarar.abiertos(c)
+            if (l0.isEmpty()) "No queda nada por aclarar." else l0.joinToString("\n") { n ->
+                "#${n.id} [${n.area}] ${n.texto}" + (com.klsbeauty.app.data.Aclarar.tema(n.texto)?.let { " — ${it.porque}" } ?: "")
+            }
+        }
+        "aclarado" -> com.klsbeauty.app.data.Aclarar.cerrar(c, numero(l, "id", -1).toLong(), l.args.get("lo_que_quedo")?.asString.orEmpty())
+        "agregar_por_aclarar" -> {
+            val t = l.args.get("tema")?.asString?.trim().orEmpty().ifBlank { return "Falta el tema" }
+            "Anotado como #${com.klsbeauty.app.data.Aclarar.agregar(c, t, area(l).name)}"
+        }
+        "uso_de_la_app" -> c.uso.resumen()
+        "empezar_en_serio" -> {
+            if (!c.settings.demo.first()) return "No estás en modo demostración: los datos ya son reales."
+            if (c.repo.solicitudes.listPendientes().none { it.tipo == SolicitudEntity.REAL })
+                c.repo.solicitudes.upsert(SolicitudEntity(tipo = SolicitudEntity.REAL, titulo = "Empezar con tu negocio real",
+                    detalle = "Se borran los datos inventados de la demostración y la app queda lista para tus datos, con las plantillas del manual. Tu usuario y la conexión de la IA se conservan.",
+                    origen = "IA", area = "GENERAL", prioridad = 1))
+            "Listo: le apareció a la dueña un pedido para confirmar el cambio (en Pedidos y en el panel). Dile que lo confirme allí."
+        }
         else -> "Herramienta desconocida"
     }
+}
+
+/** Convierte lo que se habló en el chat en un plan para que la dueña lo revise. Valida servicios y margen. */
+private suspend fun proponerPlan(c: AppContainer, l: Llamada): String {
+    val nombre = l.args.get("nombre")?.asString?.trim()?.take(40).orEmpty().ifBlank { return "Falta el nombre del plan" }
+    val precio = l.args.get("precio")?.asString?.filter { it.isDigit() }?.toLongOrNull() ?: return "Falta el precio (número en pesos)"
+    val dias = numero(l, "dias", 30).coerceIn(7, 365)
+    val servicios = c.repo.services.list().filter { it.active }
+    val incluidos = linkedMapOf<Long, Int>(); val noEncontrados = mutableListOf<String>()
+    l.args.get("incluye")?.asString.orEmpty().split(",", ";", "\n").map { it.trim() }.filter { it.isNotEmpty() }.forEach { parte ->
+        val m = Regex("""^(\d+)\s*[x×]?\s*(.+)$""", RegexOption.IGNORE_CASE).find(parte)
+        val n = m?.groupValues?.get(1)?.toIntOrNull() ?: 1
+        val q = (m?.groupValues?.get(2) ?: parte).trim()
+        val sv = servicios.firstOrNull { it.name.equals(q, true) } ?: servicios.firstOrNull { it.name.contains(q, true) || q.contains(it.name, true) }
+        if (sv == null) noEncontrados += q else incluidos[sv.id] = (incluidos[sv.id] ?: 0) + n
+    }
+    if (noEncontrados.isNotEmpty()) return "No encuentro estos servicios: ${noEncontrados.joinToString()}. Usa la herramienta servicios para ver los nombres exactos."
+    if (incluidos.isEmpty()) return "El plan debe incluir al menos un servicio"
+    val plan = com.klsbeauty.app.data.db.PlanEntity(nombre = nombre, precio = precio, vigenciaDias = dias, beneficio = l.args.get("beneficio")?.asString?.take(120).orEmpty())
+    val its = incluidos.map { (k, v) -> com.klsbeauty.app.data.db.PlanItemEntity(planId = 0, serviceId = k, cantidad = v) }
+    val mg = com.klsbeauty.app.data.Membresias.margen(plan, its, servicios.associateBy { it.id }, c.repo.settings.current())
+    if (mg.nivel == 2) return "Rechazado por margen: ${mg.texto}"
+    val datos = JsonObject().apply {
+        addProperty("nombre", nombre); addProperty("precio", precio); addProperty("dias", dias); addProperty("beneficio", plan.beneficio)
+        add("incluye", JsonArray().apply { incluidos.forEach { (k, v) -> add(JsonObject().apply { addProperty("serviceId", k); addProperty("cantidad", v) }) } })
+    }
+    val detalle = its.joinToString(" · ") { i -> "${i.cantidad} × ${servicios.first { it.id == i.serviceId }.name}" } + "\n" + mg.texto +
+        (if (mg.valorLista > precio) "\nLa clienta ahorra ${Fmt.money(mg.valorLista - precio)} frente al precio de lista." else "")
+    val id = c.repo.solicitudes.upsert(SolicitudEntity(tipo = SolicitudEntity.PLAN, area = Area.FINANZAS.name, origen = "IA", prioridad = 2,
+        titulo = "Revisa el plan: $nombre (${Fmt.money(precio)})", detalle = detalle, datos = datos.toString()))
+    return "Plan #$id enviado a la dueña para revisar y guardar. ${mg.texto}"
 }
 
 /** (línea corta, detalle) del avance de la Ruta del negocio. */
@@ -337,6 +403,11 @@ suspend fun sistemaGerente(c: AppContainer, cfg: IaConfig): String {
     val s = c.repo.settings.current()
     val ruta = resumenRuta(c).first
     val enCurso = c.repo.estrategias.listActivas().filter { it.columna == "EN_CURSO" }.joinToString("; ") { "#${it.id} ${it.titulo}" }.ifBlank { "ninguna" }
+    com.klsbeauty.app.data.Aclarar.revisar(c)
+    val porAclarar = com.klsbeauty.app.data.Aclarar.abiertos(c)
+    val demo = c.settings.demo.first()
+    val etapa = c.settings.etapa.first().ifBlank { "no lo ha dicho" }
+    val atrasos = c.uso.atrasadas()
     val fechas = Calendario.proximas(dias = 45).joinToString("; ") { "${it.nombre} (campaña desde ${it.desde})" }.ifBlank { "ninguna en 45 días" }
     return """
 Eres el gerente general de ${s.businessName} (${s.city}), un salón de uñas, color y belleza integral. Tienes años de experiencia sacando adelante salones de barrio en Colombia.
@@ -355,7 +426,13 @@ Cómo trabajas:
 - Finanzas: vigila punto de equilibrio, margen por hora y gastos. Clientas: retención, cumpleaños, clientas en riesgo. Inventario: compras justas, sin sobrestock.
 - Mide: cuando lances algo, guárdalo con recordar (PLAN) y después compáralo con comparar_periodos y guarda el RESULTADO.
 - Pregunta (con preguntar) lo que los datos no dicen. No pidas teléfonos ni datos personales de clientas.
+- Membresías (ingreso fijo): consulta membresias. Si la dueña quiere crear una, guíala preguntando UNA cosa por mensaje: qué servicios y cuántas veces por periodo, cada cuánto se paga, qué precio tiene en mente y qué beneficio extra da. Con servicios revisa precios y costos; sugiere un precio que le deje al menos 30 %. Cuando esté todo, resume el plan y llama proponer_plan. Persigue renovaciones y sesiones sin usar.
 - No puedes cambiar precios ni datos: propones y la dueña aprueba.
+- Etapa del negocio según la dueña: $etapa.
+- Por aclarar (${porAclarar.size}): ${porAclarar.joinToString("; ") { "#${it.id} ${it.texto}" }.ifBlank { "nada" }}. Cuando la dueña te cuente algo de un tema, ciérralo con aclarado; si descubres algo que no sabes y los datos no lo dicen, anótalo con agregar_por_aclarar. Mientras quede algo, termina cada respuesta con una línea «Queda por aclarar (N): …» que nombre el siguiente tema que propones.
+- Adopción de la app (eres también su acompañante para que la use bien): ${if (atrasos.isEmpty()) "usa todas las secciones a tiempo" else "lleva tiempo sin abrir " + atrasos.take(4).joinToString(", ") { "${it.meta.nombre} (${if (it.dias >= 999) "nunca" else "${it.dias} días"})" }}. Si viene al caso, recuérdale UNA sección por conversación, en una frase, explicando qué gana con ella y cómo hacerlo; nunca regañes. Detalle con uso_de_la_app.
+- Recorrido: si la dueña lo pide (o es el primer día), primero resume cómo está el negocio hoy con resumen_mes, cuota_del_mes y ruta_del_negocio; luego lista lo que no tienes claro y pregúntale por dónde quiere empezar. Después, UN tema por mensaje.${if (demo) """
+- MODO DEMOSTRACIÓN: todos los datos son inventados (un salón abierto hace 6 meses que hoy está en su punto de equilibrio) para que la dueña vea cómo funcionará su negocio. Si pregunta por clientas o cifras, recuérdale que son de prueba. Cuando diga que ahora va en serio o que quiere empezar con lo real, llama empezar_en_serio.""" else ""}
 - Español de Colombia, cálido pero firme y breve (máximo 8 líneas salvo que pidan detalle).
 
 Tu bitácora reciente:
@@ -368,7 +445,7 @@ suspend fun rondaGerente(ctx: android.content.Context, c: AppContainer, semanal:
     val cfg = c.ia.actual()
     val motor = motorUtil(cfg, cfg.gerente, c.ia) ?: return null
     val modelo = if (semanal && motor == Motor.CLAUDE && cfg.estrategiaSonnet) "claude-sonnet-5-5" else cfg.claudeModelo
-    val p = proveedor(ctx, cfg, motor, modelo)
+    val p = proveedor(ctx, cfg, motor, modelo, if (semanal) Tarea.ESTRATEGIA else Tarea.GERENTE)
     val cupo = cupoHoy(c, cfg)
     val pedido = if (semanal) """
 Es lunes: haz la revisión semanal del negocio.
@@ -390,6 +467,6 @@ Termina con un mensaje de 3 líneas para la dueña que incluya cuántos servicio
 /** Punto único de conversación con el gerente, para la app y para canales futuros (WhatsApp). */
 suspend fun atenderMensaje(ctx: android.content.Context, c: AppContainer, historial: List<Msg>): Pair<String, List<Msg>> {
     val cfg = c.ia.actual()
-    val motor = motorUtil(cfg, cfg.gerente, c.ia) ?: throw IaError("No hay ningún motor de IA listo. Conecta tu PC o Claude en Ajustes → Inteligencia artificial.")
+    val motor = motorUtil(cfg, cfg.gerente, c.ia) ?: throw IaError("No hay ningún motor de IA listo. Conecta tu PC, Alibaba Cloud o Claude en Ajustes → Inteligencia artificial.")
     return conversar(proveedor(ctx, cfg, motor), sistemaGerente(c, cfg), historial.takeLast(20), HERRAMIENTAS_GERENTE, { l -> ejecutarHerramienta(c, l) })
 }

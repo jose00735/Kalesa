@@ -164,6 +164,9 @@ interface InvestmentDao {
     @Query("SELECT * FROM inversion ORDER BY phase, category, id")
     fun all(): Flow<List<InvestmentEntity>>
 
+    @Query("SELECT * FROM inversion ORDER BY phase, category, id")
+    suspend fun list(): List<InvestmentEntity>
+
     @Upsert
     suspend fun upsert(e: InvestmentEntity): Long
 
@@ -232,6 +235,9 @@ interface StaffDao {
 
     @Query("SELECT * FROM equipo ORDER BY active DESC, name")
     fun all(): Flow<List<StaffEntity>>
+
+    @Query("SELECT * FROM equipo ORDER BY active DESC, name")
+    suspend fun list(): List<StaffEntity>
 
     @Upsert
     suspend fun upsert(e: StaffEntity): Long
@@ -308,6 +314,9 @@ interface SolicitudDao {
     @Query("SELECT COUNT(*) FROM solicitudes WHERE estado = 'PENDIENTE'")
     fun pendientes(): Flow<Int>
 
+    @Query("SELECT * FROM solicitudes WHERE estado = 'PENDIENTE' ORDER BY prioridad ASC, creada DESC")
+    fun pendientesLista(): Flow<List<SolicitudEntity>>
+
     @Query("SELECT * FROM solicitudes WHERE estado = 'PENDIENTE'")
     suspend fun listPendientes(): List<SolicitudEntity>
 
@@ -329,8 +338,21 @@ interface SolicitudDao {
 
 @Dao
 interface NotaDao {
-    @Query("SELECT * FROM gerente_notas WHERE vigente = 1 ORDER BY at DESC LIMIT :n")
+    @Query("SELECT * FROM gerente_notas WHERE vigente = 1 AND tipo != 'ACLARAR' ORDER BY at DESC LIMIT :n")
     suspend fun recientes(n: Int): List<NotaGerente>
+
+    /** Temas por aclarar (y otras notas por tipo) que siguen abiertos. */
+    @Query("SELECT * FROM gerente_notas WHERE tipo = :tipo AND vigente = 1 ORDER BY at ASC")
+    fun abiertas(tipo: String): Flow<List<NotaGerente>>
+
+    @Query("SELECT * FROM gerente_notas WHERE tipo = :tipo ORDER BY at ASC")
+    suspend fun listDeTipo(tipo: String): List<NotaGerente>
+
+    @Query("SELECT * FROM gerente_notas WHERE id = :id")
+    suspend fun get(id: Long): NotaGerente?
+
+    @Query("SELECT * FROM gerente_notas WHERE tipo != 'ACLARAR' ORDER BY at DESC LIMIT 1")
+    fun ultima(): Flow<NotaGerente?>
 
     @Query("SELECT * FROM gerente_notas ORDER BY at DESC LIMIT 300")
     fun all(): Flow<List<NotaGerente>>
@@ -355,4 +377,76 @@ interface EstrategiaDao {
 
     @Upsert
     suspend fun upsert(e: EstrategiaEntity): Long
+}
+
+
+@Dao
+interface PlanDao {
+    @Query("SELECT * FROM planes ORDER BY activo DESC, precio")
+    fun all(): Flow<List<PlanEntity>>
+    @Query("SELECT * FROM planes ORDER BY activo DESC, precio")
+    suspend fun list(): List<PlanEntity>
+    @Query("SELECT * FROM planes WHERE id = :id")
+    suspend fun get(id: Long): PlanEntity?
+    @Upsert
+    suspend fun upsert(e: PlanEntity): Long
+    @Delete
+    suspend fun delete(e: PlanEntity)
+
+    @Query("SELECT * FROM plan_items")
+    fun items(): Flow<List<PlanItemEntity>>
+    @Query("SELECT * FROM plan_items")
+    suspend fun listItems(): List<PlanItemEntity>
+    @Query("SELECT * FROM plan_items WHERE planId = :planId")
+    suspend fun itemsDe(planId: Long): List<PlanItemEntity>
+    @Query("SELECT * FROM plan_items WHERE id = :id")
+    suspend fun item(id: Long): PlanItemEntity?
+    @Upsert
+    suspend fun upsertItem(e: PlanItemEntity): Long
+    @Delete
+    suspend fun deleteItem(e: PlanItemEntity)
+}
+
+@Dao
+interface MembresiaDao {
+    @Query("SELECT * FROM membresias ORDER BY (estado = 'ACTIVA') DESC, vence")
+    fun all(): Flow<List<MembresiaEntity>>
+    @Query("SELECT * FROM membresias ORDER BY (estado = 'ACTIVA') DESC, vence")
+    suspend fun list(): List<MembresiaEntity>
+    @Query("SELECT * FROM membresias WHERE id = :id")
+    suspend fun get(id: Long): MembresiaEntity?
+    @Query("SELECT * FROM membresias WHERE clientId = :clientId AND estado = 'ACTIVA'")
+    suspend fun activasDe(clientId: Long): List<MembresiaEntity>
+    @Upsert
+    suspend fun upsert(e: MembresiaEntity): Long
+    @Delete
+    suspend fun delete(e: MembresiaEntity)
+
+    @Query("SELECT * FROM membresia_pagos ORDER BY day DESC")
+    fun pagos(): Flow<List<MembresiaPagoEntity>>
+    @Query("SELECT * FROM membresia_pagos ORDER BY day DESC")
+    suspend fun listPagos(): List<MembresiaPagoEntity>
+    @Query("SELECT * FROM membresia_pagos WHERE id = :id")
+    suspend fun pago(id: Long): MembresiaPagoEntity?
+    @Upsert
+    suspend fun upsertPago(e: MembresiaPagoEntity): Long
+    @Delete
+    suspend fun deletePago(e: MembresiaPagoEntity)
+}
+
+@Dao
+interface ChatDao {
+    @Query("SELECT * FROM chat_dias WHERE dia = :dia")
+    suspend fun dia(dia: Long): ChatDiaEntity?
+    @Query("SELECT * FROM chat_dias WHERE dia < :hoy AND mensajes > 0 ORDER BY dia DESC")
+    fun anteriores(hoy: Long): Flow<List<ChatDiaEntity>>
+    @Upsert
+    suspend fun upsertDia(e: ChatDiaEntity): Long
+
+    @Query("SELECT m.* FROM chat_mensajes m JOIN chat_dias d ON d.id = m.diaId WHERE d.dia = :dia ORDER BY m.at, m.id")
+    fun mensajesDe(dia: Long): Flow<List<ChatMensajeEntity>>
+    @Query("SELECT m.* FROM chat_mensajes m JOIN chat_dias d ON d.id = m.diaId WHERE d.dia = :dia ORDER BY m.at, m.id")
+    suspend fun listMensajesDe(dia: Long): List<ChatMensajeEntity>
+    @Insert
+    suspend fun insert(e: ChatMensajeEntity): Long
 }

@@ -1,5 +1,9 @@
 package com.klsbeauty.app.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -9,6 +13,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -21,6 +26,7 @@ import com.klsbeauty.app.ui.theme.Kls
 import com.klsbeauty.app.ui.theme.Pinyon
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LoginScreen(c: AppContainer, setup: Boolean, onDone: () -> Unit) {
     val ctx = LocalContext.current
@@ -42,20 +48,29 @@ fun LoginScreen(c: AppContainer, setup: Boolean, onDone: () -> Unit) {
     }
     LaunchedEffect(setup, bioOn) { if (!setup && bioOn && bioDisponible) pedirHuella() }
 
+    val teclado = WindowInsets.isImeVisible
+    val logo = remember { ctx.assets.open("marca/logo_azul.png").use { android.graphics.BitmapFactory.decodeStream(it) }.asImageBitmap() }
+    val importar = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch { c.backup.importFrom(uri)?.let { error = it } ?: c.backup.restartApp() }
+    }
+
     Column(
-        Modifier.fillMaxSize().background(Kls.Fondo).verticalScroll(rememberScrollState()).padding(24.dp),
+        Modifier.fillMaxSize().background(Kls.Fondo).safeDrawingPadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 16.dp)
+            .animateContentSize(),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Spacer(Modifier.height(24.dp))
-        LogoKalesa(110.dp)
-        Text("Kalesa", style = MaterialTheme.typography.displaySmall, color = Kls.Azul)
-        Text("Tu belleza, nuestra pasión", fontFamily = Pinyon, fontSize = 22.sp, color = Kls.Oro)
-        Text("BELLEZA · BIENESTAR · CONFIANZA", color = Kls.Oro, fontSize = 10.sp, letterSpacing = 3.sp)
-        DivisorOro()
-        Spacer(Modifier.height(12.dp))
+        // Con el teclado abierto la marca se achica y el formulario sube: lo que se escribe siempre queda a la vista.
+        Spacer(Modifier.height(if (teclado) 0.dp else 32.dp))
+        Image(logo, "Kalesa Belleza Integral", Modifier.width(if (teclado) 120.dp else 210.dp))
+        if (!teclado) {
+            Spacer(Modifier.height(10.dp))
+            Text("Tu belleza, nuestra pasión", fontFamily = Pinyon, fontSize = 24.sp, color = Kls.Oro)
+            DivisorOro()
+        }
+        Spacer(Modifier.height(if (teclado) 8.dp else 16.dp))
         Text(if (setup) "Crea tu cuenta de administradora" else "Bienvenida de nuevo",
             style = MaterialTheme.typography.titleLarge, color = Kls.Azul, textAlign = TextAlign.Center)
-        if (setup) {
+        if (setup && !teclado) {
             Text("Al crearla se cargan las plantillas del manual: servicios, precios, inventario, gastos, inversión y la ruta de 11 etapas.",
                 color = Kls.Gris, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(vertical = 8.dp))
@@ -94,6 +109,11 @@ fun LoginScreen(c: AppContainer, setup: Boolean, onDone: () -> Unit) {
                 colors = ButtonDefaults.buttonColors(containerColor = Kls.Azul),
                 shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().height(50.dp)
             ) { Text(if (setup) "Crear y entrar" else "Entrar", fontWeight = FontWeight.SemiBold) }
+            if (setup) {
+                OutlinedButton(onClick = { importar.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }, shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().height(50.dp)) { Text("Ya tenía la app: restaurar mi backup", color = Kls.Azul) }
+                Text("Tu usuario, contraseña y datos vuelven tal como estaban en el backup.", color = Kls.Gris, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+            }
             if (!setup && bioOn && bioDisponible) {
                 OutlinedButton(onClick = { pedirHuella() }, modifier = Modifier.fillMaxWidth()) {
                     Text("Usa tu huella o tu rostro", color = Kls.Azul)

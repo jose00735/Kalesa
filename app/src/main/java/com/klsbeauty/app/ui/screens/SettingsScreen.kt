@@ -54,6 +54,23 @@ fun SettingsScreen(c: AppContainer, nav: NavHostController? = null) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         PageHeader("Tu negocio", "Ajustes y backups")
         Text("Aquí cambias los números del negocio (capital, meta, salario mínimo…). Todos los paneles se recalculan solos.", color = Kls.Gris, fontSize = 13.sp)
+        SectionTitle("Demostración y recorrido")
+        val enDemo by c.settings.demo.collectAsState(initial = false)
+        var verDemo by remember { mutableStateOf(false) }
+        var salirDemo by remember { mutableStateOf(false) }
+        KlsCard {
+            if (enDemo) {
+                Text("Estás viendo la demostración", fontWeight = androidx.compose.ui.text.font.FontWeight.Medium, color = Kls.Azul)
+                Text("Los datos son inventados: un salón en su punto de equilibrio. Cuando quieras, empieza con tu negocio real.", color = Kls.Gris, fontSize = 13.sp)
+                Button(onClick = { salirDemo = true }, colors = ButtonDefaults.buttonColors(containerColor = Kls.Azul)) { Text("Empezar con mis datos reales") }
+            } else {
+                Text("Mira cómo se vería un salón ya funcionando, con clientas, ventas y al gerente trabajando. Después vuelves a tus datos.", color = Kls.Gris, fontSize = 13.sp)
+                OutlinedButton(onClick = { verDemo = true }) { Text("Ver la demostración", color = Kls.Azul) }
+            }
+            TextButton(onClick = { scope.launch { c.settings.setRecorrido(true); nav?.navigate("inicio") } }) { Text("Repetir el recorrido con el gerente", color = Kls.Oro) }
+        }
+        if (verDemo) DemoDialog(c, onDismiss = { verDemo = false }) { nav?.navigate("inicio") { popUpTo(0) } }
+        if (salirDemo) SalirDemoDialog(c, onDismiss = { salirDemo = false }) { nav?.navigate("inicio") { popUpTo(0) } }
         SectionTitle("Datos del negocio")
         KlsCard(onClick = { editar = true }) {
             KeyValue("Nombre", s.businessName); KeyValue("Capital inicial", Fmt.money(s.capital))

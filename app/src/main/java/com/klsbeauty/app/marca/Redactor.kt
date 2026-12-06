@@ -96,15 +96,34 @@ object Marca {
 Eres la redactora de Kalesa Belleza Integral, salón de uñas, color y belleza integral en Santa Marta.
 Voz de la marca: cálida, elegante y cercana; español de Colombia; sin groserías, sin mayúsculas sostenidas, sin la palabra "barato".
 Devuelve SOLO un objeto JSON, sin explicaciones, con estas claves:
-{"plantilla":"PROMO|AVISO|LEMA","etiqueta":"rótulo corto (máx 28)","titulo":"máx 30 caracteres","subtitulo":"máx 60","detalle":"máx 80","servicio":"nombre exacto de un servicio o vacío","descuento":número o null,"caption":"texto para la publicación, 2 a 4 líneas, máx 2 emojis"}
-Usa PROMO para descuentos y promociones, AVISO para noticias (horarios, cierres, novedades), LEMA para frases inspiradoras.
+{"plantilla":"PROMO|AVISO|LEMA|SERVICIO|CARTA","etiqueta":"rótulo corto (máx 28)","titulo":"máx 30 caracteres","subtitulo":"máx 60","detalle":"máx 80","servicio":"nombre exacto de un servicio o vacío","descuento":número o null,"caption":"texto para la publicación, 2 a 4 líneas, máx 2 emojis"}
+Usa PROMO para descuentos y promociones, AVISO para noticias (horarios, cierres, novedades), LEMA para frases inspiradoras, SERVICIO para mostrar un servicio con su foto y precio (pon su nombre exacto en "servicio") y CARTA para una lista de precios con varios servicios (en CARTA el título es corto, por ejemplo "Nuestros servicios").
 Servicios: ${servicios.filter { it.active }.joinToString(", ") { "${it.name} (${Fmt.money(it.price)})" }}
 """.trimIndent()
+
+    /**
+     * La IA sugiere cómo buscar fotos que muestren el servicio (no solo que lo nombren).
+     * Devuelve (etiqueta en español, consulta en inglés); si no hay IA o falla, las sugerencias fijas.
+     */
+    suspend fun sugerirBusquedas(ctx: Context, cfg: IaConfig, anuncio: String, categoria: String = ""): List<Pair<String, String>> {
+        val fijas = FotosWeb.sugerencias(anuncio, categoria)
+        if (!cfg.listo(cfg.anuncios)) return fijas
+        val sistema = """
+Eres directora de arte de un salón de belleza. Sugiere búsquedas para encontrar fotos libres (Openverse/Pexels) que MUESTREN el servicio del anuncio:
+manos con uñas terminadas, cejas diseñadas, pestañas, cabello con color… Elegantes, luz natural, tonos cálidos; mejor detalles que rostros.
+Devuelve SOLO JSON: {"busquedas":[{"etiqueta":"en español, máx 22 caracteres","consulta":"in English, 2 a 4 palabras"}]} con 5 búsquedas distintas.
+""".trimIndent()
+        val r = runCatching { proveedor(ctx, cfg, cfg.anuncios, tarea = Tarea.ANUNCIOS).chat(sistema, listOf(Msg("user", "Anuncio: $anuncio")), maxTokens = 300) }.getOrNull()
+        val l = r?.texto?.let { extraerJson(it) }?.getAsJsonArray("busquedas")?.mapNotNull { e ->
+            runCatching { val o = e.asJsonObject; o.get("etiqueta").asString.take(24) to o.get("consulta").asString.take(60) }.getOrNull()
+        }.orEmpty().filter { it.second.isNotBlank() }
+        return (l + fijas).distinctBy { it.second.lowercase() }.take(8)
+    }
 
     /** Pide el anuncio a la IA elegida; si falla o no devuelve JSON, usa la plantilla fija. */
     suspend fun redactar(ctx: Context, cfg: IaConfig, pedido: String, servicios: List<ServiceEntity>): Borrador {
         val fijo = plantillaFija(pedido, servicios)
-        val p = proveedor(ctx, cfg, cfg.anuncios)
+        val p = proveedor(ctx, cfg, cfg.anuncios, tarea = Tarea.ANUNCIOS)
         val r = runCatching { p.chat(sistema(servicios), listOf(Msg("user", pedido)), maxTokens = if (cfg.anuncios == Motor.NANO) 256 else 500) }
         val j = r.getOrNull()?.texto?.let { extraerJson(it) }
             ?: return fijo.copy(ajustes = listOf(r.exceptionOrNull()?.message?.let { "La IA no respondió ($it); usé la plantilla fija" } ?: "La IA no devolvió un formato válido; usé la plantilla fija"))

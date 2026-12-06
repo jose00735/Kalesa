@@ -40,11 +40,30 @@ fun AppRoot(c: AppContainer) {
         }
         Auth.SETUP -> LoginScreen(c, true) { auth = Auth.IN }
         Auth.LOGIN -> LoginScreen(c, false) { auth = Auth.IN }
-        Auth.IN -> MainScaffold(c)
+        Auth.IN -> ConArranque(c)
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** En una instalación nueva (sin datos) primero va el arranque; quien ya tenía datos entra directo. */
+@Composable
+private fun ConArranque(c: AppContainer) {
+    val hecho by c.settings.arranqueHecho.collectAsState(initial = false)
+    var decidido by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(hecho) {
+        decidido = when (hecho) {
+            true -> true
+            false -> null
+            null -> if (c.repo.clients.list().isNotEmpty() || c.repo.visits.list().isNotEmpty()) { c.settings.setArranque(true); true } else false
+        }
+    }
+    when (decidido) {
+        null -> Box(Modifier.fillMaxSize().background(Kls.Fondo))
+        false -> ArranqueScreen(c) { decidido = true }
+        true -> MainScaffold(c)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun MainScaffold(c: AppContainer) {
     val nav = rememberNavController()
@@ -52,8 +71,14 @@ private fun MainScaffold(c: AppContainer) {
     val scope = rememberCoroutineScope()
     val entrada by nav.currentBackStackEntryAsState()
     val ruta = entrada?.destination?.route ?: Destino.INICIO.route
-    val actual = Destino.entries.firstOrNull { ruta == it.route || ruta.startsWith(it.route + "/") }
+    val actual = Destino.entries.firstOrNull { ruta == it.route || ruta.startsWith(it.route + "/") || ruta.startsWith(it.route + "?") }
+    val demo by c.settings.demo.collectAsState(initial = false)
+    var salirDemo by remember { mutableStateOf(false) }
+    // Qué secciones se usan, para que el gerente acompañe la adopción de la app.
+    LaunchedEffect(ruta) { c.uso.registrar(ruta) }
     val enBarra = actual in Destino.barra
+    // Con el teclado abierto la barra de abajo se esconde, como en WhatsApp: todo el espacio es para escribir.
+    val teclado = WindowInsets.isImeVisible
 
     fun ir(d: Destino) {
         nav.navigate(d.route) {
@@ -62,6 +87,8 @@ private fun MainScaffold(c: AppContainer) {
         }
         scope.launch { drawer.close() }
     }
+
+    if (salirDemo) DemoSalida(c, nav) { salirDemo = false }
 
     ModalNavigationDrawer(
         drawerState = drawer,
@@ -100,7 +127,7 @@ private fun MainScaffold(c: AppContainer) {
     ) {
         Scaffold(
             containerColor = Kls.Fondo,
-            topBar = {
+            topBar = { Column {
                 TopAppBar(
                     title = { Text(actual?.titulo ?: titleFor(ruta), style = MaterialTheme.typography.titleLarge) },
                     navigationIcon = {
@@ -109,9 +136,13 @@ private fun MainScaffold(c: AppContainer) {
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Kls.Fondo, titleContentColor = Kls.Azul,
                         navigationIconContentColor = Kls.Azul)
                 )
-            },
+                if (demo) Row(Modifier.fillMaxWidth().background(Kls.AlertaFondo).padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Demostración · los datos son inventados", color = Kls.Azul, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { salirDemo = true }) { Text("Empezar en serio", color = Kls.Azul, fontSize = 13.sp) }
+                }
+            } },
             bottomBar = {
-                NavigationBar(containerColor = Kls.Azul) {
+                if (!teclado) NavigationBar(containerColor = Kls.Azul) {
                     Destino.barra.forEach { d ->
                         NavigationBarItem(
                             selected = d == actual, onClick = { ir(d) },
@@ -125,7 +156,7 @@ private fun MainScaffold(c: AppContainer) {
                 }
             }
         ) { pad ->
-            NavHost(nav, startDestination = Destino.INICIO.route, modifier = Modifier.padding(pad)) {
+            NavHost(nav, startDestination = Destino.INICIO.route, modifier = Modifier.padding(pad).consumeWindowInsets(pad).imePadding()) {
                 Destino.entries.forEach { d -> composable(d.route) { Pantalla(d, c, nav) } }
                 composable("ruta/{n}", listOf(navArgument("n") { type = NavType.IntType })) {
                     EtapaScreen(c, it.arguments?.getInt("n") ?: 1)
@@ -135,6 +166,14 @@ private fun MainScaffold(c: AppContainer) {
                 }
                 composable("historial/volver") { VolverAtrasScreen(c) }
                 composable("ajustes/ia") { IaSettingsScreen(c) }
+                composable("gerente?tab={tab}&inicio={inicio}", listOf(
+                    navArgument("tab") { type = NavType.IntType; defaultValue = 0 },
+                    navArgument("inicio") { type = NavType.StringType; defaultValue = "" })) {
+                    GerenteScreen(c, nav, it.arguments?.getInt("tab") ?: 0, it.arguments?.getString("inicio")?.takeIf { m -> m.isNotBlank() })
+                }
+                composable("membresias?propuesta={propuesta}", listOf(navArgument("propuesta") { type = NavType.LongType; defaultValue = 0L })) {
+                    MembresiasScreen(c, it.arguments?.getLong("propuesta")?.takeIf { p -> p > 0 })
+                }
                 composable("estudio?promo={promo}", listOf(navArgument("promo") { type = NavType.LongType; defaultValue = 0L })) {
                     EstudioScreen(c, nav, it.arguments?.getLong("promo")?.takeIf { p -> p > 0 })
                 }
@@ -142,6 +181,10 @@ private fun MainScaffold(c: AppContainer) {
         }
     }
 }
+
+@Composable
+private fun DemoSalida(c: AppContainer, nav: NavHostController, onDismiss: () -> Unit) =
+    SalirDemoDialog(c, onDismiss) { nav.navigate(Destino.INICIO.route) { popUpTo(0) } }
 
 private val Color0 = androidx.compose.ui.graphics.Color.Transparent
 
@@ -177,5 +220,6 @@ fun Pantalla(d: Destino, c: AppContainer, nav: NavHostController) {
         Destino.GERENTE -> GerenteScreen(c, nav)
         Destino.ESTUDIO -> EstudioScreen(c, nav)
         Destino.ESTRATEGIAS -> TableroScreen(c)
+        Destino.MEMBRESIAS -> MembresiasScreen(c)
     }
 }

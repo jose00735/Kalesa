@@ -1,1 +1,3 @@
 -keep class com.klsbeauty.app.data.db.** { *; }
+-keep class com.klsbeauty.app.ai.EstadoQwen** { *; }
+-keep class com.klsbeauty.app.ai.CuentaQwen { *; }

@@ -25,6 +25,9 @@ class Repository(val db: KlsDatabase, val settings: SettingsStore) {
     val solicitudes get() = db.solicitudes()
     val notas get() = db.notas()
     val estrategias get() = db.estrategias()
+    val planes get() = db.planes()
+    val membresias get() = db.membresias()
+    val chat get() = db.chat()
 
     val nombres: Nombres = object : Nombres {
         override suspend fun clienta(id: Long?): String = id?.let { clients.get(it)?.name } ?: "Sin registrar"

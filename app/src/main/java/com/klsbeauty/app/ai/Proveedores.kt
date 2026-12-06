@@ -22,7 +22,9 @@ data class Llamada(val id: String, val nombre: String, val args: JsonObject)
 data class Herramienta(val nombre: String, val descripcion: String, val parametros: JsonObject)
 data class Respuesta(val texto: String, val llamadas: List<Llamada>, val tokens: Long = 0)
 
-class IaError(msg: String) : Exception(msg)
+open class IaError(msg: String) : Exception(msg)
+/** El motor no tiene más cuota gratis para esta tarea. */
+class CuotaAgotada(msg: String) : IaError(msg)
 
 interface Proveedor {
     val motor: Motor
@@ -30,10 +32,24 @@ interface Proveedor {
     suspend fun chat(sistema: String, mensajes: List<Msg>, herramientas: List<Herramienta> = emptyList(), maxTokens: Int = 1024): Respuesta
 }
 
-fun proveedor(ctx: Context, cfg: IaConfig, motor: Motor, modeloClaude: String = cfg.claudeModelo): Proveedor = when (motor) {
-    Motor.LOCAL -> LocalProveedor(cfg.localUrl, cfg.localToken)
-    Motor.CLAUDE -> ConTope(ClaudeProveedor(cfg.claudeKey, modeloClaude), (ctx.applicationContext as com.klsbeauty.app.KlsApp).container.ia, cfg.topeSemanal)
-    Motor.NANO -> NanoProveedor(ctx)
+fun proveedor(ctx: Context, cfg: IaConfig, motor: Motor, modeloClaude: String = cfg.claudeModelo, tarea: Tarea = Tarea.GERENTE): Proveedor {
+    val store = (ctx.applicationContext as com.klsbeauty.app.KlsApp).container.ia
+    return when (motor) {
+        Motor.LOCAL -> LocalProveedor(cfg.localUrl, cfg.localToken)
+        Motor.CLAUDE -> ConTope(ClaudeProveedor(cfg.claudeKey, modeloClaude), store, cfg.topeSemanal)
+        Motor.NANO -> NanoProveedor(ctx)
+        // Cuando la cuenta agota la cuota gratis de todos los modelos de la tarea, sigue la PC (si está emparejada): gratis igual.
+        Motor.QWEN -> QwenProveedor(store, tarea).let { q -> if (cfg.localListo) ConRespaldo(q, LocalProveedor(cfg.localUrl, cfg.localToken)) else q }
+    }
+}
+
+/** Usa el respaldo solo cuando el principal se quedó sin cuota (no por errores de red o de llave). */
+class ConRespaldo(private val p: Proveedor, private val respaldo: Proveedor) : Proveedor {
+    override val motor = p.motor
+    override val usaHerramientas = p.usaHerramientas
+    override suspend fun chat(sistema: String, mensajes: List<Msg>, herramientas: List<Herramienta>, maxTokens: Int): Respuesta =
+        try { p.chat(sistema, mensajes, herramientas, maxTokens) }
+        catch (e: CuotaAgotada) { respaldo.chat(sistema, mensajes, herramientas, maxTokens) }
 }
 
 /** Cuenta los tokens de Claude y se niega a seguir cuando se llega al tope semanal. */
@@ -52,7 +68,7 @@ class ConTope(private val p: Proveedor, private val store: IaStore, private val 
 suspend fun motorUtil(cfg: IaConfig, preferido: Motor, store: IaStore): Motor? {
     val tope = preferido == Motor.CLAUDE && cfg.topeSemanal > 0 && store.usoSemanal.first() >= cfg.topeSemanal
     if (cfg.listo(preferido) && !tope) return preferido
-    return listOf(Motor.LOCAL, Motor.CLAUDE).firstOrNull { it != preferido && cfg.listo(it) &&
+    return listOf(Motor.QWEN, Motor.LOCAL, Motor.CLAUDE).firstOrNull { it != preferido && cfg.listo(it) &&
         !(it == Motor.CLAUDE && cfg.topeSemanal > 0 && store.usoSemanal.first() >= cfg.topeSemanal) }
 }
 
@@ -73,7 +89,7 @@ internal suspend fun postJson(url: String, cuerpo: JsonObject, cabeceras: Map<St
         } finally { c.disconnect() }
     }
 
-private fun mensajeError(j: JsonObject): String =
+internal fun mensajeError(j: JsonObject): String =
     j.get("error")?.let { if (it.isJsonObject) it.asJsonObject.get("message")?.asString else it.asString } ?: j.toString().take(200)
 
 /** Claude (API de Anthropic). */
@@ -134,46 +150,14 @@ class LocalProveedor(private val url: String, private val token: String) : Prove
 
     override suspend fun chat(sistema: String, mensajes: List<Msg>, herramientas: List<Herramienta>, maxTokens: Int): Respuesta {
         if (url.isBlank() || token.isBlank()) throw IaError("Falta emparejar la PC en Ajustes → Inteligencia artificial")
-        val msgs = JsonArray().apply { add(JsonObject().apply { addProperty("role", "system"); addProperty("content", sistema) }) }
-        for (m in mensajes) msgs.add(JsonObject().apply {
-            when (m.rol) {
-                "tool" -> { addProperty("role", "tool"); addProperty("tool_call_id", m.idLlamada); addProperty("content", m.texto) }
-                "assistant" -> {
-                    addProperty("role", "assistant"); addProperty("content", m.texto)
-                    if (m.llamadas.isNotEmpty()) add("tool_calls", JsonArray().apply {
-                        m.llamadas.forEach { l -> add(JsonObject().apply {
-                            addProperty("id", l.id); addProperty("type", "function")
-                            add("function", JsonObject().apply { addProperty("name", l.nombre); addProperty("arguments", l.args.toString()) })
-                        }) }
-                    })
-                }
-                else -> { addProperty("role", "user"); addProperty("content", m.texto) }
-            }
-        })
-        val cuerpo = JsonObject().apply {
-            add("messages", msgs); addProperty("max_tokens", maxTokens); addProperty("temperature", 0.4)
+        val cuerpo = cuerpoOpenAi(sistema, mensajes, herramientas, maxTokens).apply {
             add("chat_template_kwargs", JsonObject().apply { addProperty("enable_thinking", false) })
-            if (herramientas.isNotEmpty()) add("tools", JsonArray().apply {
-                herramientas.forEach { h -> add(JsonObject().apply {
-                    addProperty("type", "function")
-                    add("function", JsonObject().apply { addProperty("name", h.nombre); addProperty("description", h.descripcion); add("parameters", h.parametros) })
-                }) }
-            })
         }
         val (codigo, r) = postJson("${url.trimEnd('/')}/v1/chat/completions", cuerpo, mapOf("Authorization" to "Bearer $token"), 300_000)
         if (codigo == 401) throw IaError("La PC no reconoce este teléfono. Empareja otra vez en Ajustes → Inteligencia artificial.")
         if (codigo == 503) throw IaError("El modelo de la PC todavía está cargando. Intenta en un momento.")
         if (codigo !in 200..299) throw IaError("La PC respondió $codigo: ${mensajeError(r)}")
-        val m = r.getAsJsonArray("choices")?.firstOrNull()?.asJsonObject?.getAsJsonObject("message") ?: throw IaError("Respuesta vacía de la PC")
-        val llamadas = m.getAsJsonArray("tool_calls")?.mapIndexed { i, t ->
-            val f = t.asJsonObject.getAsJsonObject("function")
-            Llamada(t.asJsonObject.get("id")?.asString ?: "llamada_$i", f.get("name").asString,
-                runCatching { JsonParser.parseString(f.get("arguments").asString).asJsonObject }.getOrElse { JsonObject() })
-        } ?: emptyList()
-        val texto = m.get("content")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
-        val u = r.getAsJsonObject("usage")
-        val tokens = (u?.get("prompt_tokens")?.asLong ?: 0) + (u?.get("completion_tokens")?.asLong ?: 0)
-        return Respuesta(texto.replace(Regex("(?s)<think>.*?</think>"), "").trim(), llamadas, tokens)
+        return leerOpenAi(r) ?: throw IaError("Respuesta vacía de la PC")
     }
 }
 
@@ -217,4 +201,47 @@ fun extraerJson(texto: String): JsonObject? {
     val i = texto.indexOf('{'); val f = texto.lastIndexOf('}')
     if (i < 0 || f <= i) return null
     return runCatching { JsonParser.parseString(texto.substring(i, f + 1)).asJsonObject }.getOrNull()
+}
+
+/** Arma el pedido en formato OpenAI (Estación PC y Alibaba Cloud lo entienden igual). */
+internal fun cuerpoOpenAi(sistema: String, mensajes: List<Msg>, herramientas: List<Herramienta>, maxTokens: Int): JsonObject {
+    val msgs = JsonArray().apply { add(JsonObject().apply { addProperty("role", "system"); addProperty("content", sistema) }) }
+    for (m in mensajes) msgs.add(JsonObject().apply {
+        when (m.rol) {
+            "tool" -> { addProperty("role", "tool"); addProperty("tool_call_id", m.idLlamada); addProperty("content", m.texto) }
+            "assistant" -> {
+                addProperty("role", "assistant"); addProperty("content", m.texto)
+                if (m.llamadas.isNotEmpty()) add("tool_calls", JsonArray().apply {
+                    m.llamadas.forEach { l -> add(JsonObject().apply {
+                        addProperty("id", l.id); addProperty("type", "function")
+                        add("function", JsonObject().apply { addProperty("name", l.nombre); addProperty("arguments", l.args.toString()) })
+                    }) }
+                })
+            }
+            else -> { addProperty("role", "user"); addProperty("content", m.texto) }
+        }
+    })
+    return JsonObject().apply {
+        add("messages", msgs); addProperty("max_tokens", maxTokens); addProperty("temperature", 0.4)
+        if (herramientas.isNotEmpty()) add("tools", JsonArray().apply {
+            herramientas.forEach { h -> add(JsonObject().apply {
+                addProperty("type", "function")
+                add("function", JsonObject().apply { addProperty("name", h.nombre); addProperty("description", h.descripcion); add("parameters", h.parametros) })
+            }) }
+        })
+    }
+}
+
+/** Lee una respuesta en formato OpenAI: texto, llamadas a herramientas y tokens. */
+internal fun leerOpenAi(r: JsonObject): Respuesta? {
+    val m = r.getAsJsonArray("choices")?.firstOrNull()?.asJsonObject?.getAsJsonObject("message") ?: return null
+    val llamadas = m.getAsJsonArray("tool_calls")?.mapIndexed { i, t ->
+        val f = t.asJsonObject.getAsJsonObject("function")
+        Llamada(t.asJsonObject.get("id")?.asString ?: "llamada_$i", f.get("name").asString,
+            runCatching { JsonParser.parseString(f.get("arguments").asString).asJsonObject }.getOrElse { JsonObject() })
+    } ?: emptyList()
+    val texto = m.get("content")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
+    val u = r.getAsJsonObject("usage")
+    val tokens = (u?.get("prompt_tokens")?.asLong ?: 0) + (u?.get("completion_tokens")?.asLong ?: 0)
+    return Respuesta(texto.replace(Regex("(?s)<think>.*?</think>"), "").trim(), llamadas, tokens)
 }

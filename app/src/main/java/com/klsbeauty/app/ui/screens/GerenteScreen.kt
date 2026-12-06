@@ -29,9 +29,9 @@ import com.klsbeauty.app.ui.theme.Kls
 import kotlinx.coroutines.launch
 
 @Composable
-fun GerenteScreen(c: AppContainer, nav: NavHostController) {
+fun GerenteScreen(c: AppContainer, nav: NavHostController, tabInicial: Int = 0, inicio: String? = null) {
     val cfg by c.ia.config.collectAsState(initial = IaConfig())
-    var tab by remember { mutableIntStateOf(0) }
+    var tab by remember { mutableIntStateOf(tabInicial) }
     Column(Modifier.fillMaxSize()) {
         PageHeader(if (cfg.modo == ModoIa.APAGADO) "Apagado" else "${cfg.modo.titulo} · ${cfg.gerente.titulo}", "Gerente IA")
         if (cfg.modo == ModoIa.APAGADO) {
@@ -49,7 +49,7 @@ fun GerenteScreen(c: AppContainer, nav: NavHostController) {
             Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Conversación") })
             Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("Bitácora") })
         }
-        when (tab) { 0 -> Solicitudes(c, cfg, nav); 1 -> Chat(c, cfg); else -> Bitacora(c) }
+        when (tab) { 0 -> Solicitudes(c, cfg, nav); 1 -> GerenteChat(c, cfg, inicio); else -> Bitacora(c) }
     }
 }
 
@@ -125,11 +125,11 @@ private fun Solicitudes(c: AppContainer, cfg: IaConfig, nav: NavHostController) 
     abierta?.let { s -> ResponderDialog(c, cfg, s, nav) { abierta = null } }
 }
 
-private fun tipoTexto(t: String) = when (t) { SolicitudEntity.COMPRA -> "Comprar"; SolicitudEntity.REPORTE -> "Reportar"; SolicitudEntity.CONTACTO -> "Escribir"
-    SolicitudEntity.PREGUNTA -> "Responder"; SolicitudEntity.PROMO -> "Aprobar"; else -> "Tarea" }
+internal fun tipoTexto(t: String) = when (t) { SolicitudEntity.REAL -> "Confirmar"; SolicitudEntity.COMPRA -> "Comprar"; SolicitudEntity.REPORTE -> "Reportar"; SolicitudEntity.CONTACTO -> "Escribir"
+    SolicitudEntity.PREGUNTA -> "Responder"; SolicitudEntity.PROMO -> "Aprobar"; SolicitudEntity.PLAN -> "Revisar"; else -> "Tarea" }
 
 @Composable
-private fun ResponderDialog(c: AppContainer, cfg: IaConfig, s: SolicitudEntity, nav: NavHostController, onDismiss: () -> Unit) {
+internal fun ResponderDialog(c: AppContainer, cfg: IaConfig, s: SolicitudEntity, nav: NavHostController, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val pendiente = s.estado == SolicitudEntity.PENDIENTE
@@ -163,12 +163,18 @@ private fun ResponderDialog(c: AppContainer, cfg: IaConfig, s: SolicitudEntity, 
                     }
                     SolicitudEntity.PREGUNTA -> Text("Tu respuesta queda en la bitácora del gerente.", color = Kls.Gris, fontSize = 12.sp)
                     SolicitudEntity.PROMO -> Text("Si la apruebas, se abre el Estudio de marca con el anuncio listo. La medirá la próxima semana.", color = Kls.Gris, fontSize = 12.sp)
+                    SolicitudEntity.REAL -> InfoBox(BoxKind.ALERTA, "Se borra la demostración", "Clientas, ventas, citas y pedidos de prueba desaparecen. Quedan las plantillas del manual, tu usuario y la conexión de la IA, y el gerente empieza el recorrido con tu negocio real.")
+                    SolicitudEntity.PLAN -> Text("Se abre el formulario del plan con estos datos. Revisa cada campo y guárdalo: así queda listo para inscribir clientas.", color = Kls.Gris, fontSize = 12.sp)
                     SolicitudEntity.CONTACTO -> {
                         val id = runCatching { JsonParser.parseString(s.datos).asJsonObject.get("clientId").asLong }.getOrNull()
                         if (id != null) OutlinedButton(onClick = { onDismiss(); nav.navigate("clienta/$id") }) { Text("Abrir su ficha (WhatsApp)", color = Kls.Azul) }
                     }
                 }
-                OutlinedTextField(nota, { nota = it }, label = { Text(if (s.tipo == SolicitudEntity.PREGUNTA) "Tu respuesta" else "Nota (opcional)") }, colors = klsFieldColors(), modifier = Modifier.fillMaxWidth())
+                rutaDe(s)?.let { r ->
+                    val m = com.klsbeauty.app.data.Adopcion.meta(r)
+                    OutlinedButton(onClick = { onDismiss(); nav.navigate(r) }) { Text("Abrir ${m?.nombre ?: "la sección"}", color = Kls.Azul) }
+                }
+                if (s.tipo != SolicitudEntity.REAL) OutlinedTextField(nota, { nota = it }, label = { Text(if (s.tipo == SolicitudEntity.PREGUNTA) "Tu respuesta" else "Nota (opcional)") }, colors = klsFieldColors(), modifier = Modifier.fillMaxWidth())
             }
         },
         confirmButton = {
@@ -201,10 +207,17 @@ private fun ResponderDialog(c: AppContainer, cfg: IaConfig, s: SolicitudEntity, 
                             c.repo.solicitudes.upsert(s.copy(estado = SolicitudEntity.HECHA, respuesta = "Aprobada" + nota.let { if (it.isBlank()) "" else " · $it" }))
                             onDismiss(); nav.navigate("estudio?promo=${s.id}")
                         }
+                        SolicitudEntity.PLAN -> { onDismiss(); nav.navigate("membresias?propuesta=${s.id}") }
+                        SolicitudEntity.REAL -> {
+                            onDismiss()
+                            com.klsbeauty.app.data.Demo.salir(c)
+                            toast(ctx, "Listo: empezamos con tu negocio real")
+                            nav.navigate("inicio") { popUpTo(0) }
+                        }
                         else -> cerrar(SolicitudEntity.HECHA, nota.ifBlank { "Hecho" })
                     }
                 }
-            }) { Text(when (s.tipo) { SolicitudEntity.REPORTE -> "Enviar reporte"; SolicitudEntity.PREGUNTA -> "Responder"; SolicitudEntity.PROMO -> "Aprobar y crear anuncio"; else -> "Hecho" }, color = Kls.Azul) }
+            }) { Text(when (s.tipo) { SolicitudEntity.REPORTE -> "Enviar reporte"; SolicitudEntity.PREGUNTA -> "Responder"; SolicitudEntity.PROMO -> "Aprobar y crear anuncio"; SolicitudEntity.PLAN -> "Revisar y guardar"; SolicitudEntity.REAL -> "Borrar la demostración y empezar"; else -> "Hecho" }, color = Kls.Azul) }
             else TextButton(onClick = onDismiss) { Text("Cerrar", color = Kls.Azul) }
         },
         dismissButton = {
@@ -216,56 +229,6 @@ private fun ResponderDialog(c: AppContainer, cfg: IaConfig, s: SolicitudEntity, 
             }) { Text(if (s.tipo == SolicitudEntity.PROMO) "Rechazar" else "No aplica", color = Kls.Gris) }
         }
     )
-}
-
-
-@Composable
-private fun Chat(c: AppContainer, cfg: IaConfig) {
-    val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val historial = remember { mutableStateListOf<Msg>() }
-    var texto by remember { mutableStateOf("") }
-    var pensando by remember { mutableStateOf(false) }
-    val estado = rememberLazyListState()
-    val visibles = historial.filter { (it.rol == "user" || it.rol == "assistant") && it.texto.isNotBlank() }
-    LaunchedEffect(visibles.size, pensando) { if (visibles.isNotEmpty()) estado.animateScrollToItem(visibles.size - 1 + if (pensando) 1 else 0) }
-    Column(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.weight(1f), state = estado, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (visibles.isEmpty()) item {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Pregúntale al gerente:", color = Kls.Gris, fontSize = 13.sp)
-                    listOf("¿Cómo vamos este mes frente a la meta?", "¿Qué tengo que comprar esta semana?", "¿A quién debería escribirle hoy?", "¿Qué servicio me conviene promocionar?").forEach { s ->
-                        AssistChip(onClick = { texto = s }, label = { Text(s) })
-                    }
-                }
-            }
-            items(visibles) { m ->
-                val mia = m.rol == "user"
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mia) Arrangement.End else Arrangement.Start) {
-                    Text(m.texto, color = if (mia) Kls.Blanco else Kls.Texto, fontSize = 14.sp,
-                        modifier = Modifier.widthIn(max = 300.dp).clip(RoundedCornerShape(14.dp))
-                            .background(if (mia) Kls.Azul else Kls.Arena).padding(horizontal = 12.dp, vertical = 8.dp))
-                }
-            }
-            if (pensando) item { Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Kls.Oro); Spacer(Modifier.width(8.dp)); Text("Revisando los números…", color = Kls.Gris, fontSize = 13.sp) } }
-        }
-        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(texto, { texto = it }, placeholder = { Text("Escribe al gerente") }, colors = klsFieldColors(),
-                shape = RoundedCornerShape(20.dp), modifier = Modifier.weight(1f), maxLines = 4)
-            IconButton(enabled = texto.isNotBlank() && !pensando, onClick = {
-                val pregunta = texto.trim(); texto = ""
-                historial += Msg("user", pregunta)
-                pensando = true
-                scope.launch {
-                    runCatching {
-                        val (_, msgs) = atenderMensaje(ctx, c, historial.toList())
-                        historial.clear(); historial.addAll(msgs)
-                    }.onFailure { historial += Msg("assistant", "⚠️ ${it.message}") }
-                    pensando = false
-                }
-            }) { Icon(Icons.AutoMirrored.Filled.Send, "Enviar", tint = Kls.Azul) }
-        }
-    }
 }
 
 
@@ -288,3 +251,6 @@ private fun Bitacora(c: AppContainer) {
         }
     }
 }
+
+/** Sección a la que lleva un pedido (los recordatorios de adopción guardan {"ruta": "..."}). */
+internal fun rutaDe(s: SolicitudEntity): String? = runCatching { JsonParser.parseString(s.datos).asJsonObject.get("ruta")?.asString }.getOrNull()

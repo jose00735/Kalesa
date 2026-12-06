@@ -163,10 +163,35 @@ object Reglas {
         val finDia = desde + 86_400_000L - 1
         when (m) {
             Momento.MANANA -> {
+                // Acompañamiento: una sección olvidada por día, la más importante primero.
+                c.uso.atrasadas(hoy.toEpochDay()).firstOrNull()?.let { a ->
+                    val semana = hoy.get(java.time.temporal.IsoFields.WEEK_OF_WEEK_BASED_YEAR)
+                    agregar("adopcion-${a.meta.ruta}-${hoy.year}-$semana", SolicitudEntity(tipo = SolicitudEntity.TAREA,
+                        titulo = if (a.dias >= 999) "Conoce ${a.meta.nombre}" else "Abre ${a.meta.nombre}: hace ${a.dias} días no entras",
+                        detalle = a.frase + " Está en el menú ☰.", datos = """{"ruta":"${a.meta.ruta}"}"""), Area.GENERAL, 3, rutina = true)
+                }
                 val porConfirmar = citasHoy.count { it.status == Estado.PENDIENTE }
                 if (porConfirmar > 0) agregar("confirmar-$hoy", SolicitudEntity(tipo = SolicitudEntity.TAREA,
                     titulo = "Confirma $porConfirmar ${if (porConfirmar == 1) "cita" else "citas"} de hoy",
                     detalle = "Escríbeles por WhatsApp desde la Agenda (botón Recordar) y márcalas como confirmadas.", vence = desde + 12 * 3_600_000L), Area.OPERACION, 1)
+                // Membresías: renovar a tiempo (vence en 2 días o ya venció) para no perder el ingreso fijo
+                val clientas = repo.clients.list().associateBy { it.id }
+                com.klsbeauty.app.data.Membresias.estados(repo, hoy.toEpochDay()).filter { it.activa && it.diasParaVencer in -5..2 }.forEach { e ->
+                    val cl = clientas[e.m.clientId] ?: return@forEach
+                    val cuando = when { e.vencida -> "venció el ${Fmt.day(e.m.vence)}"; e.diasParaVencer == 0 -> "vence hoy"; else -> "vence el ${Fmt.day(e.m.vence)}" }
+                    agregar("renovar-${e.m.id}-${e.m.vence}", SolicitudEntity(tipo = SolicitudEntity.CONTACTO,
+                        titulo = "Renueva la membresía de ${cl.name.split(" ").first()} ($cuando)",
+                        detalle = "Plan ${e.plan?.nombre ?: ""}. " + (if (e.totalQuedan > 0) "Aún tiene ${e.totalQuedan} servicios sin usar: ofrécele agendarlos. " else "") + "Cóbrale la renovación en Membresías.",
+                        datos = JsonObject().apply { addProperty("clientId", cl.id) }.toString(), vence = finDia), Area.FINANZAS, if (e.vencida) 1 else 2)
+                }
+                // Sesiones sin usar con poco tiempo: la clienta que no usa su plan no lo renueva
+                com.klsbeauty.app.data.Membresias.estados(repo, hoy.toEpochDay()).filter { it.activa && !it.vencida && it.diasParaVencer in 3..7 && it.totalQuedan * 2 >= it.totalIncluidas && it.totalQuedan > 0 }.forEach { e ->
+                    val cl = clientas[e.m.clientId] ?: return@forEach
+                    agregar("sinusar-${e.m.id}-${e.m.vence}", SolicitudEntity(tipo = SolicitudEntity.CONTACTO,
+                        titulo = "Agenda a ${cl.name.split(" ").first()}: tiene ${e.totalQuedan} servicios de su membresía sin usar",
+                        detalle = "Su periodo termina el ${Fmt.day(e.m.vence)}. Si no los usa, es probable que no renueve.",
+                        datos = JsonObject().apply { addProperty("clientId", cl.id) }.toString(), vence = desde + 2 * 86_400_000L), Area.CLIENTAS, 2)
+                }
                 Metrics.birthdays(repo.clients.list(), 0, hoy).forEach { (_, cl) ->
                     agregar("cumple-${cl.id}-$hoy", SolicitudEntity(tipo = SolicitudEntity.CONTACTO,
                         titulo = "Felicita a ${cl.name.split(" ").first()} por su cumpleaños 🎂",

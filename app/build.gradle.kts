@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -13,14 +15,28 @@ android {
         applicationId = "com.klsbeauty.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "1.7"
+        versionCode = 12
+        versionName = "1.10"
+    }
+
+    // Llave de producción: vive FUERA del repo (keystore.properties en la raíz del proyecto o en ~/.kalesa/).
+    // Sin ella no se puede publicar una actualización que instale encima de la anterior: guárdala con copia.
+    val firma = listOf(rootProject.file("keystore.properties"), File(System.getProperty("user.home"), ".kalesa/keystore.properties"))
+        .firstOrNull { it.exists() }?.let { f -> Properties().apply { f.inputStream().use { load(it) } } }
+    signingConfigs {
+        if (firma != null) create("produccion") {
+            storeFile = file(firma.getProperty("storeFile"))
+            storePassword = firma.getProperty("storePassword")
+            keyAlias = firma.getProperty("keyAlias")
+            keyPassword = firma.getProperty("keyPassword")
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.findByName("produccion")
         }
     }
     compileOptions {
@@ -28,7 +44,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures { compose = true }
-    testOptions { unitTests { isIncludeAndroidResources = true } }
+    testOptions { unitTests { isIncludeAndroidResources = true; all { it.systemProperty("roborazzi.test.record", "true") } } }
 }
 
 ksp {
@@ -67,6 +83,15 @@ dependencies {
     testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.39.0")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
+}
+
+// El APK de producción sale como Kalesa-<versión>.apk
+androidComponents {
+    onVariants(selector().withBuildType("release")) { v ->
+        v.outputs.forEach { o ->
+            (o as? com.android.build.api.variant.impl.VariantOutputImpl)?.outputFileName?.set("Kalesa-${o.versionName.get()}.apk")
+        }
+    }
 }
 
 kotlin {

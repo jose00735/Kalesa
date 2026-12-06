@@ -24,7 +24,7 @@ import com.klsbeauty.app.ui.theme.Kls
 import kotlinx.coroutines.launch
 
 @Composable
-private fun Opcion(titulo: String, detalle: String, elegida: Boolean, habilitada: Boolean = true, onClick: () -> Unit) {
+internal fun Opcion(titulo: String, detalle: String, elegida: Boolean, habilitada: Boolean = true, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(enabled = habilitada, onClick = onClick).padding(vertical = 6.dp), verticalAlignment = Alignment.Top) {
         RadioButton(selected = elegida, onClick = onClick, enabled = habilitada, colors = RadioButtonDefaults.colors(selectedColor = Kls.Azul))
         Column(Modifier.padding(top = 10.dp)) {
@@ -50,7 +50,7 @@ fun IaSettingsScreen(c: AppContainer) {
         prueba = "Probando ${m.titulo}…"
         scope.launch {
             prueba = runCatching {
-                val r = proveedor(ctx, cfg, m).chat("Responde en una sola frase corta, en español.", listOf(Msg("user", "Saluda a la dueña de Kalesa.")), maxTokens = 60)
+                val r = proveedor(ctx, cfg, m, tarea = Tarea.ANUNCIOS).chat("Responde en una sola frase corta, en español.", listOf(Msg("user", "Saluda a la dueña de Kalesa.")), maxTokens = 60)
                 "✓ ${m.titulo}: ${r.texto}"
             }.getOrElse { "✗ ${m.titulo}: ${it.message}" }
         }
@@ -81,6 +81,11 @@ fun IaSettingsScreen(c: AppContainer) {
                 cfg.gerente == Motor.LOCAL) { scope.launch { c.ia.motorGerente(Motor.LOCAL) } }
             Opcion(Motor.CLAUDE.titulo, if (cfg.claudeListo) "Conectado. Funciona en cualquier lugar con internet; se paga por uso." else "El más capaz. Necesita una cuenta de Claude con saldo.",
                 cfg.gerente == Motor.CLAUDE) { scope.launch { c.ia.motorGerente(Motor.CLAUDE) } }
+            Opcion(Motor.QWEN.titulo, when {
+                    cfg.qwen.listo -> "Conectado a «${cfg.qwen.cuenta?.nombre}». Gratis mientras dure la cuota; usa modelos medianos y el más capaz para el plan semanal."
+                    cfg.qwen.cuentas.isNotEmpty() && !cfg.qwen.activo -> "Apagado. Enciéndelo abajo para usarlo."
+                    else -> "Cuota gratis de 90 días por modelo. Conecta una cuenta abajo."
+                }, cfg.gerente == Motor.QWEN) { scope.launch { c.ia.motorGerente(Motor.QWEN) } }
             if (!cfg.listo(cfg.gerente)) Tag("Falta configurar ${cfg.gerente.titulo}", TagKind.ALERTA)
         }
 
@@ -89,6 +94,7 @@ fun IaSettingsScreen(c: AppContainer) {
             Opcion(Motor.NANO.titulo, "Gratis y sin internet. Estado: ${nano?.texto ?: "consultando…"}", cfg.anuncios == Motor.NANO) { scope.launch { c.ia.motorAnuncios(Motor.NANO) } }
             Opcion(Motor.LOCAL.titulo, "Mejor español que Nano; la PC debe estar encendida.", cfg.anuncios == Motor.LOCAL) { scope.launch { c.ia.motorAnuncios(Motor.LOCAL) } }
             Opcion(Motor.CLAUDE.titulo, "La mejor redacción; se paga por uso (centavos por anuncio).", cfg.anuncios == Motor.CLAUDE) { scope.launch { c.ia.motorAnuncios(Motor.CLAUDE) } }
+            Opcion(Motor.QWEN.titulo, "Buen español con modelos pequeños y rápidos; gratis mientras dure la cuota.", cfg.anuncios == Motor.QWEN) { scope.launch { c.ia.motorAnuncios(Motor.QWEN) } }
             InfoBox(BoxKind.NOTA, "Sobre Gemini Nano", "Google lo ha validado sobre todo en inglés y coreano: en español a veces escribe raro. Si pasa, cambia a la IA local o a Claude. Los textos siempre pasan por las reglas de la marca antes de entrar en la plantilla.")
             when (nano) {
                 EstadoNano.DESCARGABLE -> Button(enabled = bajandoNano == null, onClick = {
@@ -138,10 +144,12 @@ fun IaSettingsScreen(c: AppContainer) {
             }
         }
 
+        SeccionQwen(c, cfg.qwen, cfg.localListo) { probar(Motor.QWEN) }
+
         val uso by c.ia.usoSemanal.collectAsState(initial = 0L)
         SectionTitle("Tope de gasto en la nube")
         KlsCard {
-            Text("Solo cuenta Claude: la IA de tu PC y Gemini Nano son gratis. Al llegar al tope, el gerente sigue con tu PC o con las reglas fijas.", color = Kls.Gris, fontSize = 13.sp)
+            Text("Solo cuenta Claude: la IA de tu PC, Gemini Nano y la cuota gratis de Alibaba Cloud no suman aquí. Al llegar al tope, el gerente sigue con tu PC o con las reglas fijas.", color = Kls.Gris, fontSize = 13.sp)
             val opciones = listOf(250_000 to "250 mil tokens por semana", 500_000 to "500 mil tokens por semana (recomendado)", 1_000_000 to "1 millón de tokens por semana", 0 to "Sin tope")
             SelectField("Tope semanal", opciones.firstOrNull { it.first == cfg.topeSemanal }?.second ?: "${cfg.topeSemanal}", opciones.map { it.second }) { n ->
                 opciones.firstOrNull { it.second == n }?.let { scope.launch { c.ia.tope(it.first) } }
@@ -159,7 +167,7 @@ fun IaSettingsScreen(c: AppContainer) {
 
         prueba?.let { InfoBox(if (it.startsWith("✓")) BoxKind.IDEA else BoxKind.NOTA, "Prueba", it) }
 
-        InfoBox(BoxKind.NOTA, "Qué se envía", "Al gerente solo le llegan cifras del negocio y primeros nombres de clientas; nunca teléfonos ni fichas completas. Con la IA local nada sale de tu casa. La llave de Claude y el emparejamiento quedan cifrados en este teléfono y no van en los backups.")
+        InfoBox(BoxKind.NOTA, "Qué se envía", "Al gerente solo le llegan cifras del negocio y primeros nombres de clientas; nunca teléfonos ni fichas completas. Con la IA local nada sale de tu casa; con Claude o Alibaba Cloud esas cifras viajan a sus servidores. Las llaves y el emparejamiento quedan cifrados en este teléfono y no van en los backups.")
     }
 
     if (asistenteClaude) AsistenteClaude(onDismiss = { asistenteClaude = false }) { key, modelo -> scope.launch { c.ia.claude(key, modelo); c.ia.motorGerente(Motor.CLAUDE) } }
@@ -171,7 +179,7 @@ private fun abrir(ctx: Context, url: String) = runCatching {
 }
 
 @Composable
-private fun AsistenteClaude(onDismiss: () -> Unit, onListo: (String, String) -> Unit) {
+internal fun AsistenteClaude(onDismiss: () -> Unit, onListo: (String, String) -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var paso by remember { mutableIntStateOf(1) }
@@ -233,7 +241,7 @@ private fun AsistenteClaude(onDismiss: () -> Unit, onListo: (String, String) -> 
 }
 
 @Composable
-private fun EmparejarDialog(onDismiss: () -> Unit, onListo: (String, String, String) -> Unit) {
+internal fun EmparejarDialog(onDismiss: () -> Unit, onListo: (String, String, String) -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val encontradas by remember { buscarEstaciones(ctx) }.collectAsState(initial = emptyList())
