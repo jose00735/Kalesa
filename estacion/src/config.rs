@@ -23,6 +23,8 @@ pub struct Config {
     /// Clave secreta de AWS cifrada con DPAPI (solo este usuario de Windows la puede abrir).
     #[serde(default)] pub aws_secreto: String,
     #[serde(default = "region_aws")] pub aws_region: String,
+    /// Dónde van los modelos y llama.cpp (subcarpetas `modelos` y `llama`). Vacío: %LOCALAPPDATA%\KalesaIA.
+    #[serde(default)] pub carpeta_datos: Option<String>,
 }
 
 fn region_aws() -> String { "us-east-1".into() }
@@ -44,6 +46,7 @@ impl Default for Config {
             aws_llave: String::new(),
             aws_secreto: String::new(),
             aws_region: region_aws(),
+            carpeta_datos: None,
         }
     }
 }
@@ -68,8 +71,18 @@ pub fn carpeta() -> PathBuf {
     d
 }
 
-pub fn carpeta_modelos() -> PathBuf { let d = carpeta().join("modelos"); let _ = std::fs::create_dir_all(&d); d }
-pub fn carpeta_llama() -> PathBuf { let d = carpeta().join("llama"); let _ = std::fs::create_dir_all(&d); d }
+/// Carpeta elegida para los datos grandes (modelos y llama.cpp). Se lee del config.json en
+/// cada llamada (sin guardarlo) para que todos los módulos vean el cambio al momento.
+pub fn raiz_datos() -> PathBuf {
+    std::fs::read_to_string(carpeta().join("config.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| v["carpeta_datos"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(PathBuf::from))
+        .unwrap_or_else(carpeta)
+}
+
+pub fn carpeta_modelos() -> PathBuf { let d = raiz_datos().join("modelos"); let _ = std::fs::create_dir_all(&d); d }
+pub fn carpeta_llama() -> PathBuf { let d = raiz_datos().join("llama"); let _ = std::fs::create_dir_all(&d); d }
 
 impl Config {
     pub fn cargar() -> Config {

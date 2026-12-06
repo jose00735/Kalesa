@@ -45,6 +45,12 @@ pub struct Progreso {
     pub lineas: Vec<String>,
     /// Instancia de AWS en uso, si la hay.
     pub nube: Option<String>,
+    /// Velocidad actual en bytes por segundo (0 si no se sabe).
+    pub bps: u64,
+    /// Aviso pasajero, por ejemplo «problema de red, reintento 3».
+    pub nota: Option<String>,
+    /// Hay una descarga que se puede pausar con [pausar].
+    pub pausable: bool,
 }
 
 /// Agrega una línea al detalle (y al archivo anti-crappy.log para revisar después).
@@ -162,6 +168,7 @@ fn bajar_una_vez(url: &str, destino: &Path, p: &Compartido, etiqueta: &str) -> R
     let mut buf = vec![0u8; 1 << 20];
     let mut hecho = inicio;
     let mut desde_sync = 0u64;
+    let mut medida = (std::time::Instant::now(), inicio);
     let resultado = loop {
         match r.read(&mut buf) {
             Ok(0) => break Ok(()),
@@ -169,7 +176,12 @@ fn bajar_una_vez(url: &str, destino: &Path, p: &Compartido, etiqueta: &str) -> R
                 if let Err(e) = f.write_all(&buf[..n]) { break Err(format!("No se pudo escribir en el disco: {e}")); }
                 hecho += n as u64; desde_sync += n as u64;
                 if desde_sync >= 64 << 20 { let _ = f.sync_data(); desde_sync = 0; }
-                poner(p, |g| g.hecho = hecho);
+                let bps = if medida.0.elapsed().as_millis() >= 1000 {
+                    let v = ((hecho - medida.1) as f64 / medida.0.elapsed().as_secs_f64()) as u64;
+                    medida = (std::time::Instant::now(), hecho);
+                    Some(v)
+                } else { None };
+                poner(p, |g| { g.hecho = hecho; if let Some(v) = bps { g.bps = v; } });
             }
             Err(e) => break Err(format!("Se cortó la descarga en {} (se continúa desde ahí): {e}", crate::hw::gb(hecho))),
         }
@@ -201,8 +213,21 @@ pub fn instalar_llama(p: &Compartido) -> Result<PathBuf, String> {
         })
         .ok_or("No encontré la versión Vulkan de llama.cpp para Windows en las últimas publicaciones")?;
     let url = asset["browser_download_url"].as_str().unwrap_or_default();
-    let zip = carpeta_llama().join("llama.zip");
-    bajar(url, &zip, p, "Motor llama.cpp (Vulkan)")?;
+    let sha = asset["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).map(str::to_lowercase);
+    let tamano = asset["size"].as_u64().unwrap_or(0);
+    let zip = match sha {
+        // GitHub publica el SHA-256 de cada archivo: descarga por pedazos y verificada.
+        Some(sha) if tamano > 0 => {
+            let a = Archivo { nombre: "llama.zip".into(), url: url.into(), tamano, sha256: sha };
+            bajar_verificado(&carpeta_llama(), "paquete", "llama.cpp (Vulkan)", std::slice::from_ref(&a), p, "Motor llama.cpp (Vulkan)")?;
+            carpeta_llama().join("paquete").join("llama.zip")
+        }
+        _ => {
+            let zip = carpeta_llama().join("llama.zip");
+            bajar(url, &zip, p, "Motor llama.cpp (Vulkan)")?;
+            zip
+        }
+    };
     let f = std::fs::File::open(&zip).map_err(|e| e.to_string())?;
     let mut z = zip::ZipArchive::new(f).map_err(|e| e.to_string())?;
     for i in 0..z.len() {
@@ -215,6 +240,7 @@ pub fn instalar_llama(p: &Compartido) -> Result<PathBuf, String> {
         std::io::copy(&mut e, &mut o).map_err(|e| e.to_string())?;
     }
     let _ = std::fs::remove_file(&zip);
+    if let Ok(store) = kalesa_descargas::Store::open(carpeta_llama()) { let _ = store.remove("paquete"); }
     buscar_server(&carpeta_llama()).ok_or_else(|| "El paquete de llama.cpp no trae llama-server".into())
 }
 
@@ -261,8 +287,27 @@ pub fn archivos_con_firma(repo: &str, cuants: &[&str]) -> Result<Vec<(String, u6
 pub fn carpeta_del_repo(repo: &str) -> PathBuf { carpeta_modelos().join(repo.replace('/', "__")) }
 
 /// Descarga todas las partes y devuelve la ruta de la primera (la que se le pasa a llama-server).
+///
+/// Si Hugging Face publica el SHA-256 de cada parte (lo normal en los GGUF), usa el
+/// descargador por pedazos ([kalesa_descargas]): 4 conexiones, velocidad visible, pausa y
+/// verificación al final. Si no, la descarga simple de siempre.
 pub fn bajar_modelo(repo: &str, cuants: &[&str], p: &Compartido) -> Result<PathBuf, String> {
     poner(p, |g| g.etiqueta = "Buscando el modelo en Hugging Face…".into());
+    let con_firma = archivos_con_firma(repo, cuants)?;
+    if con_firma.iter().all(|(_, t, sha)| sha.is_some() && *t > 0) {
+        let id = repo.replace('/', "__");
+        let archivos: Vec<Archivo> = con_firma
+            .iter()
+            .map(|(n, t, sha)| Archivo {
+                nombre: n.rsplit('/').next().unwrap_or(n).to_string(),
+                url: format!("https://huggingface.co/{repo}/resolve/main/{n}"),
+                tamano: *t,
+                sha256: sha.clone().unwrap_or_default().to_lowercase(),
+            })
+            .collect();
+        bajar_verificado(&carpeta_modelos(), &id, repo, &archivos, p, "Modelo")?;
+        return Ok(carpeta_modelos().join(&id).join(&archivos[0].nombre));
+    }
     let archivos = archivos_del_modelo(repo, cuants)?;
     let dir = carpeta_del_repo(repo);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -330,4 +375,136 @@ pub fn leer_gguf(ruta: &Path) -> Option<(String, u32, bool)> {
         if !arq.is_empty() && capas > 0 && k.starts_with("tokenizer") { break; }
     }
     Some((arq, capas, moe))
+}
+
+// ---------------------------------------------------------------------------------------
+// Descargador por pedazos (el de Colomboracle): 4 conexiones, reanuda tras cortes, detecta
+// conexiones colgadas, reintenta sin rendirse, verifica el SHA-256 y se puede pausar.
+
+pub struct Archivo {
+    pub nombre: String,
+    pub url: String,
+    pub tamano: u64,
+    pub sha256: String,
+}
+
+/// La descarga en curso, para el botón «Pausar».
+static EN_CURSO: Mutex<Option<tokio_util::sync::CancellationToken>> = Mutex::new(None);
+
+/// Pausa la descarga en curso; lo ya bajado queda guardado y se continúa al reanudar.
+pub fn pausar() {
+    if let Some(t) = EN_CURSO.lock().unwrap().as_ref() { t.cancel(); }
+}
+
+pub const EN_PAUSA: &str = "Descarga en pausa. Pulsa «Reanudar» y continúa donde quedó.";
+
+fn en_espanol(e: kalesa_descargas::Error) -> String {
+    use kalesa_descargas::Error as E;
+    match e {
+        E::Cancelled => EN_PAUSA.into(),
+        E::NoSpace { dir, need, free } => format!("No hay espacio en {dir}: faltan {} y hay {} libres.", crate::hw::gb(need), crate::hw::gb(free)),
+        E::Busy(_) => "Esa descarga ya está en curso en otra ventana de la estación.".into(),
+        E::Checksum { file, .. } => format!("{file} llegó dañado (no coincide el SHA-256). Pulsa «Reintentar»: se vuelve a bajar solo lo necesario."),
+        E::Fatal { file, reason } => format!("No se puede descargar {file}: {reason}"),
+        otro => otro.to_string(),
+    }
+}
+
+/// Descarga (o termina de descargar) los archivos de `id` dentro de `raiz`, verificados.
+/// Los archivos que ya estaban completos (bajados con la versión anterior) se adoptan
+/// sin volver a bajarlos; un `.part` de la versión anterior se termina con la descarga simple.
+pub fn bajar_verificado(raiz: &Path, id: &str, nombre: &str, archivos: &[Archivo], p: &Compartido, etiqueta: &str) -> Result<(), String> {
+    use kalesa_descargas::download::{Downloader, Event};
+    use kalesa_descargas::store::{InstalledFile, InstalledModel};
+    use kalesa_descargas::{DownloadSettings, FileSpec, ModelSpec, Store};
+
+    let store = Store::open(raiz).map_err(en_espanol)?;
+    let completo = |a: &Archivo| std::fs::metadata(store.final_path(id, &a.nombre)).map(|m| m.len() == a.tamano).unwrap_or(false);
+
+    // Un .part de la versión anterior (descarga simple): se termina igual que antes.
+    for (i, a) in archivos.iter().enumerate() {
+        let final_ = store.final_path(id, &a.nombre);
+        if !completo(a) && final_.with_extension("part").exists() {
+            bajar(&a.url, &final_, p, &format!("{etiqueta} · parte {} de {}", i + 1, archivos.len()))?;
+        }
+    }
+    let faltan: Vec<&Archivo> = archivos.iter().filter(|a| !completo(a)).collect();
+    let registro = |store: &Store| {
+        store.register(InstalledModel {
+            id: id.into(),
+            name: nombre.into(),
+            role: String::new(),
+            license: String::new(),
+            files: archivos.iter().map(|a| InstalledFile { name: a.nombre.clone(), size: a.tamano, sha256: a.sha256.clone() }).collect(),
+            source: "download".into(),
+            installed_at: kalesa_descargas::store::now_rfc3339(),
+        })
+    };
+    if faltan.is_empty() {
+        registro(&store).map_err(en_espanol)?;
+        return Ok(());
+    }
+
+    let spec = ModelSpec {
+        id: id.into(),
+        name: nombre.into(),
+        role: String::new(),
+        license: String::new(),
+        files: faltan.iter().map(|a| FileSpec { name: a.nombre.clone(), url: a.url.clone(), mirrors: vec![], size: a.tamano, sha256: a.sha256.clone() }).collect(),
+    };
+    // Lo que ya está completo cuenta como hecho en la barra.
+    let total: u64 = archivos.iter().map(|a| a.tamano).sum();
+    let ya: u64 = archivos.iter().filter(|a| completo(a)).map(|a| a.tamano).sum();
+    let antes: std::collections::HashMap<String, (usize, u64)> = {
+        let mut acum = ya;
+        faltan.iter().enumerate().map(|(i, a)| { let r = (a.nombre.clone(), (i, acum)); acum += a.tamano; r }).collect()
+    };
+    let n = faltan.len();
+
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().map_err(|e| e.to_string())?;
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Event>();
+    let d = Downloader::new(store.clone(), DownloadSettings::default()).map_err(en_espanol)?.with_events(tx);
+    *EN_CURSO.lock().unwrap() = Some(d.cancel_token());
+    poner(p, |g| { g.pausable = true; g.hecho = ya; g.total = total; g.bps = 0; g.nota = None; g.etiqueta = format!("{etiqueta} · conectando…"); });
+
+    let p2 = p.clone();
+    let etq = etiqueta.to_string();
+    let resultado = rt.block_on(async move {
+        let eventos = tokio::spawn(async move {
+            while let Some(e) = rx.recv().await {
+                match e {
+                    Event::FileStarted { file, resumed_from, .. } => {
+                        let (i, base) = antes.get(&file).copied().unwrap_or((0, 0));
+                        let parte = if n > 1 { format!(" · parte {} de {n}", i + 1) } else { String::new() };
+                        let cont = if resumed_from > 0 { format!(" · continúa desde {}", crate::hw::gb(resumed_from)) } else { String::new() };
+                        poner(&p2, |g| { g.etiqueta = format!("{etq}{parte}{cont}"); g.hecho = base + resumed_from; g.total = total; });
+                    }
+                    Event::Progress { file, done, bytes_per_sec, .. } => {
+                        let base = antes.get(&file).map(|x| x.1).unwrap_or(0);
+                        poner(&p2, |g| { g.hecho = base + done; g.bps = bytes_per_sec; g.nota = None; });
+                    }
+                    Event::Retrying { failures_in_row, wait, reason, .. } => {
+                        poner(&p2, |g| g.nota = Some(format!("Problema de red (reintento {failures_in_row}, en {} s): {reason}. Lo bajado no se pierde.", wait.as_secs().max(1))));
+                    }
+                    Event::Restarting { reason, .. } => {
+                        poner(&p2, |g| g.nota = Some(format!("Se vuelve a pedir un pedazo: {reason}")));
+                    }
+                    Event::Verifying { file, done, total: t, .. } => {
+                        poner(&p2, |g| { g.etiqueta = format!("Verificando {file} (SHA-256)…"); g.hecho = done; g.total = t; g.bps = 0; g.nota = None; });
+                    }
+                    Event::FileDone { .. } | Event::ModelDone { .. } => {}
+                }
+            }
+        });
+        let r = d.download_model(&spec).await;
+        drop(d); // cierra el canal de eventos
+        let _ = eventos.await;
+        r
+    });
+    *EN_CURSO.lock().unwrap() = None;
+    poner(p, |g| { g.pausable = false; g.bps = 0; g.nota = None; });
+    resultado.map_err(en_espanol)?;
+    // download_model registró solo lo que faltaba: se registra el modelo completo.
+    registro(&store).map_err(en_espanol)?;
+    Ok(())
 }

@@ -2,7 +2,7 @@
 Unicode true
 !include "MUI2.nsh"
 !define APP "Kalesa IA Estacion"
-!define VERSION "1.2.0"
+!define VERSION "1.3.0"
 Name "Kalesa IA · Estación"
 OutFile "KalesaIA-Estacion-Instalador-${VERSION}.exe"
 InstallDir "$PROGRAMFILES64\Kalesa IA"
@@ -16,6 +16,8 @@ VIAddVersionKey "FileDescription" "Instalador de Kalesa IA Estacion"
 VIAddVersionKey "LegalCopyright" "Kalesa Belleza Integral"
 SetCompressor /SOLID lzma
 
+!define MUI_ICON "..\recursos\icono.ico"
+!define MUI_UNICON "..\recursos\icono.ico"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\kalesa-estacion.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "Abrir la estación ahora"
 !insertmacro MUI_PAGE_WELCOME

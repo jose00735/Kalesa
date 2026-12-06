@@ -5,6 +5,7 @@ mod config;
 mod descargas;
 mod estado;
 mod hw;
+mod mudanza;
 mod nube;
 mod paquete;
 mod pasarela;

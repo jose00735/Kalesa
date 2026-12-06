@@ -1,9 +1,12 @@
 [package]
 name = "kalesa-estacion"
-version = "1.2.0"
+version = "1.3.0"
 edition = "2024"
 
 [dependencies]
+kalesa-descargas = { path = "descargador" }
+tokio = { version = "1", features = ["rt-multi-thread", "sync"] }
+tokio-util = "0.7"
 base64 = "0.22"
 cpui = "0.1.4"
 hmac = "0.12"
@@ -17,6 +20,9 @@ tiny_http = "0.12"
 ureq = { version = "2", features = ["json"] }
 url = "2.5.9"
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
+
+[build-dependencies]
+winresource = "0.1"
 
 [target."cfg(windows)".dependencies]
 windows = { version = "0.58", features = ["Win32_Graphics_Dxgi", "Win32_System_SystemInformation", "Win32_Foundation", "Win32_Security_Cryptography"] }

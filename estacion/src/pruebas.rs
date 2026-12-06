@@ -145,7 +145,10 @@ fn paquete_ida_y_vuelta() {
     assert_eq!(f.nombre, "Equilibrado · Qwen 3.8 27B");
 
     // "Otra PC": sin modelos y con otra configuración.
-    std::fs::remove_dir_all(crate::config::carpeta_modelos()).unwrap();
+    // Nunca borrar los modelos de verdad: solo la carpeta temporal de la prueba.
+    let modelos = crate::config::carpeta_modelos();
+    assert!(modelos.starts_with(&base), "la prueba iba a borrar {} (fuera de la carpeta temporal)", modelos.display());
+    std::fs::remove_dir_all(modelos).unwrap();
     let mut otra = crate::config::Config::default();
     let f2 = crate::paquete::importar(&zip, &mut otra, &p).unwrap();
     assert_eq!(f2, f);
@@ -163,4 +166,113 @@ fn capas_densas_en_gpu() {
     assert_eq!(crate::servidor::estimar_capas_gpu(12 * gib, 16 * gib, 64), None);
     let n = crate::servidor::estimar_capas_gpu(12 * gib, 8 * gib, 64).unwrap();
     assert!(n > 20 && n < 40, "{n}");
+}
+
+/// Servidor de prueba para el descargador por pedazos: entiende «Range: bytes=a-b»,
+/// redirige a un "CDN" y corta una de cada tres respuestas a la mitad.
+fn servidor_por_rangos(datos: Vec<u8>) -> (u16, Arc<Mutex<u32>>) {
+    use std::io::{BufRead, BufReader};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let puerto = l.local_addr().unwrap().port();
+    let pedidos = Arc::new(Mutex::new(0u32));
+    let reg = pedidos.clone();
+    std::thread::spawn(move || {
+        for (n, s) in l.incoming().enumerate() {
+            let Ok(mut s) = s else { continue };
+            let datos = datos.clone();
+            let reg = reg.clone();
+            std::thread::spawn(move || {
+                let mut r = BufReader::new(s.try_clone().unwrap());
+                let mut linea = String::new();
+                if r.read_line(&mut linea).is_err() { return; }
+                let ruta = linea.split_whitespace().nth(1).unwrap_or("").to_string();
+                let mut rango: Option<(usize, Option<usize>)> = None;
+                loop {
+                    let mut h = String::new();
+                    if r.read_line(&mut h).is_err() || h.trim().is_empty() { break; }
+                    if let Some(v) = h.to_lowercase().strip_prefix("range: bytes=") {
+                        let (a, b) = v.trim().split_once('-').unwrap_or((v.trim(), ""));
+                        rango = Some((a.parse().unwrap_or(0), b.parse().ok()));
+                    }
+                }
+                if ruta.starts_with("/modelo") {
+                    let _ = write!(s, "HTTP/1.1 302 Found\r\nLocation: /cdn{ruta}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    return;
+                }
+                *reg.lock().unwrap() += 1;
+                let total = datos.len();
+                let (a, b) = match rango { Some((a, b)) => (a, b.unwrap_or(total - 1).min(total - 1)), None => (0, total - 1) };
+                let cuerpo = &datos[a..=b];
+                let _ = write!(s, "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {a}-{b}/{total}\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", cuerpo.len());
+                let corte = if n % 3 == 1 { cuerpo.len() / 2 } else { cuerpo.len() };
+                let _ = s.write_all(&cuerpo[..corte]);
+            });
+        }
+    });
+    (puerto, pedidos)
+}
+
+fn sha_hex(d: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(d).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[test]
+fn descargador_por_pedazos_adopta_y_termina_lo_viejo() {
+    let datos: Vec<u8> = (0..5_000_000u32).map(|i| (i * 13 % 251) as u8).collect();
+    let (puerto, pedidos) = servidor_por_rangos(datos.clone());
+    let raiz = std::env::temp_dir().join(format!("kalesa_pedazos_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&raiz);
+    let archivo = |nombre: &str| crate::descargas::Archivo {
+        nombre: nombre.into(),
+        url: format!("http://127.0.0.1:{puerto}/modelo/{nombre}"),
+        tamano: datos.len() as u64,
+        sha256: sha_hex(&datos),
+    };
+    let p: crate::descargas::Compartido = Default::default();
+
+    // 1. Descarga nueva, con cortes: llega completa y verificada.
+    crate::descargas::bajar_verificado(&raiz, "repo__a", "A", &[archivo("a.gguf")], &p, "Modelo").unwrap();
+    assert_eq!(std::fs::read(raiz.join("repo__a").join("a.gguf")).unwrap(), datos);
+
+    // 2. Un archivo que ya estaba completo (bajado con la versión anterior) se adopta sin pedir nada.
+    std::fs::create_dir_all(raiz.join("repo__b")).unwrap();
+    std::fs::write(raiz.join("repo__b").join("b.gguf"), &datos).unwrap();
+    let antes = *pedidos.lock().unwrap();
+    crate::descargas::bajar_verificado(&raiz, "repo__b", "B", &[archivo("b.gguf")], &p, "Modelo").unwrap();
+    assert_eq!(*pedidos.lock().unwrap(), antes, "no debe volver a descargar lo que ya está");
+    let store = kalesa_descargas::Store::open(&raiz).unwrap();
+    assert!(store.get_installed("repo__b").unwrap().is_some());
+
+    // 3. Un .part de la versión anterior se termina (no se tira lo bajado).
+    std::fs::create_dir_all(raiz.join("repo__c")).unwrap();
+    std::fs::write(raiz.join("repo__c").join("c.part"), &datos[..2_000_000]).unwrap();
+    crate::descargas::bajar_verificado(&raiz, "repo__c", "C", &[archivo("c.gguf")], &p, "Modelo").unwrap();
+    assert_eq!(std::fs::read(raiz.join("repo__c").join("c.gguf")).unwrap(), datos);
+    assert!(!raiz.join("repo__c").join("c.part").exists());
+    let _ = std::fs::remove_dir_all(&raiz);
+}
+
+#[test]
+fn mudanza_mueve_y_retoma() {
+    let base = std::env::temp_dir().join(format!("kalesa_mudanza_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (vieja, nueva) = (base.join("vieja"), base.join("nueva"));
+    let grande: Vec<u8> = (0..3_000_000u32).map(|i| (i % 253) as u8).collect();
+    std::fs::create_dir_all(vieja.join("modelos/repo__x")).unwrap();
+    std::fs::create_dir_all(vieja.join("llama/bin")).unwrap();
+    std::fs::write(vieja.join("modelos/repo__x/m.gguf"), &grande).unwrap();
+    std::fs::write(vieja.join("modelos/installed.json"), b"{}").unwrap();
+    std::fs::write(vieja.join("llama/bin/llama-server.exe"), b"exe").unwrap();
+    // Una mudanza anterior que se cortó: el destino ya tiene parte de los modelos,
+    // así que no se puede renombrar la carpeta entera y se copia archivo por archivo.
+    std::fs::create_dir_all(nueva.join("modelos/repo__x")).unwrap();
+    std::fs::write(nueva.join("modelos/installed.json"), b"{}").unwrap();
+    let p: crate::descargas::Compartido = Default::default();
+    crate::mudanza::mover(&vieja, &nueva, &p).unwrap();
+    assert_eq!(std::fs::read(nueva.join("modelos/repo__x/m.gguf")).unwrap(), grande);
+    assert_eq!(std::fs::read(nueva.join("llama/bin/llama-server.exe")).unwrap(), b"exe");
+    assert!(!vieja.join("modelos").exists() && !vieja.join("llama").exists(), "el origen queda vacío");
+    assert!(crate::mudanza::mover(&nueva, &nueva.join("modelos").join("x"), &p).is_err(), "no dentro de sí misma");
+    let _ = std::fs::remove_dir_all(&base);
 }

@@ -4,7 +4,7 @@ use crate::descargas::{self, CATALOGO};
 use crate::estado::{Estado, Fase};
 use crate::hw::{self, gb};
 use crate::servidor::{self, Proceso};
-use cpui::{App, AppControl, Color, FontKind, FontSet, FontSpec, FontStack, IconName, Options, Theme, Ui, Waker, Window};
+use cpui::{App, AppControl, Bitmap, Color, FileDialog, FontKind, FontSet, FontSpec, FontStack, IconName, Options, Theme, Ui, Waker, Window};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -47,7 +47,36 @@ pub fn opciones() -> Options {
     fuentes.ui = vec![FontSpec::Bytes(JOST), FontSpec::Bytes(JOST_MEDIA), FontSpec::Bytes(JOST_SEMI)];
     fuentes.add(FontStack::proportional(vec![FontSpec::Bytes(CORMORANT), FontSpec::Bytes(CORMORANT_B)]));
     let t = tema();
-    Options::new("Kalesa IA · Estación").size(980, 660).min_size(780, 540).themes(t.clone(), t).fonts(fuentes)
+    let mut o = Options::new("Kalesa IA · Estación").size(980, 660).min_size(780, 540).themes(t.clone(), t).fonts(fuentes);
+    // Corona del kit gráfico: el ícono completo no se lee en la barra de título.
+    if let Some(b) = Bitmap::from_rgba(64, 64, include_bytes!("../recursos/ventana-64.rgba").to_vec()) { o = o.icon(b); }
+    o
+}
+
+fn logo() -> Option<Bitmap> {
+    Bitmap::from_rgba(96, 96, include_bytes!("../recursos/logo-96.rgba").to_vec())
+}
+
+/// «12.3 MB/s»
+fn velocidad(bps: u64) -> String { format!("{:.1} MB/s", bps as f64 / 1_048_576.0) }
+
+/// Tiempo que falta a la velocidad actual.
+fn falta(restante: u64, bps: u64) -> String {
+    let s = restante / bps.max(1);
+    if s >= 3600 { format!("{} h {:02} min", s / 3600, s / 60 % 60) } else if s >= 60 { format!("{} min", s / 60) } else { format!("{s} s") }
+}
+
+/// Barra, «x % · a de b · v · faltan t» y el aviso de red, si lo hay.
+fn barra(ui: &mut Ui<'_>, g: &descargas::Progreso) {
+    let f = if g.total > 0 { g.hecho as f64 / g.total as f64 } else { 0.0 };
+    ui.progress(f).w_fill();
+    let mut linea = format!("{:.1} % · {} de {}", f * 100.0, gb(g.hecho), gb(g.total));
+    if g.bps > 0 {
+        linea += &format!(" · {}", velocidad(g.bps));
+        if g.total > g.hecho { linea += &format!(" · faltan {}", falta(g.total - g.hecho, g.bps)); }
+    }
+    ui.text(linea).text_sm().muted();
+    if let Some(n) = &g.nota { ui.text(n).text_sm().text_color(Color::hex(0x7A5216)); }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -84,6 +113,13 @@ pub struct Estacion {
     probando: Arc<AtomicBool>,
     prueba_aws: Arc<Mutex<Option<Result<String, String>>>>,
     nota_aws: Option<Result<String, String>>,
+    // Carpeta de los modelos
+    logo: Option<Bitmap>,
+    mudanza: descargas::Compartido,
+    moviendo: Arc<AtomicBool>,
+    fin_mudanza: Arc<Mutex<Option<Result<String, String>>>>,
+    mover_lo_que_hay: bool,
+    ocupado_datos: Option<u64>,
 }
 
 impl Estacion {
@@ -105,6 +141,8 @@ impl Estacion {
             arrancar_luego: Arc::new(AtomicBool::new(false)), paquetes: None, ruta_zip: String::new(), error_traslado: None,
             anti: cfg.anti_crappy, aws_llave: cfg.aws_llave.clone(), aws_secreto: String::new(), aws_region: cfg.aws_region.clone(),
             probando: Arc::new(AtomicBool::new(false)), prueba_aws: Arc::new(Mutex::new(None)), nota_aws: None,
+            logo: logo(), mudanza: Default::default(), moviendo: Arc::new(AtomicBool::new(false)),
+            fin_mudanza: Arc::new(Mutex::new(None)), mover_lo_que_hay: true, ocupado_datos: None,
         }
     }
 
@@ -207,14 +245,17 @@ impl App for Estacion {
             let p = e.progreso.lock().map(|g| g.clone()).unwrap_or_default();
             (e.fase, p, e.error.clone(), e.config.clone(), e.equipo.clone(), e.peticiones, e.emparejados, e.log.len())
         };
-        if matches!(fase, Fase::Descargando | Fase::Iniciando) || self.trasladando.load(Ordering::SeqCst) { ui.request_repaint_after(std::time::Duration::from_millis(400)); }
+        if matches!(fase, Fase::Descargando | Fase::Iniciando) || self.trasladando.load(Ordering::SeqCst) || self.moviendo.load(Ordering::SeqCst) { ui.request_repaint_after(std::time::Duration::from_millis(400)); }
         let _ = log_n;
         ui.row().fill().children(|ui| {
             // Barra lateral
             ui.column().w(232).h_fill().p(14).gap(2).bg(Color::hex(ARENA)).children(|ui| {
-                ui.column().px(8).pt(6).pb(14).gap(0).children(|ui| {
-                    ui.text("Kalesa").font(TITULO).text_size(30).text_color(Color::hex(AZUL));
-                    ui.text("ESTACIÓN DE IA").text_sm().font_semibold().text_color(Color::hex(ORO));
+                ui.row().px(8).pt(6).pb(14).gap(10).items_center().children(|ui| {
+                    if let Some(b) = &self.logo { ui.image(b).w(48).h(48); }
+                    ui.column().gap(0).children(|ui| {
+                        ui.text("Kalesa").font(TITULO).text_size(30).text_color(Color::hex(AZUL));
+                        ui.text("ESTACIÓN DE IA").text_sm().font_semibold().text_color(Color::hex(ORO));
+                    });
                 });
                 ui.sidebar_item(&mut self.pagina, Pagina::Inicio, "Estado").icon(IconName::Home);
                 ui.sidebar_item(&mut self.pagina, Pagina::Telefono, "Conectar teléfono").icon(IconName::Smartphone);
@@ -276,9 +317,10 @@ impl Estacion {
             Fase::Descargando => {
                 ui.card().children(|ui| {
                     ui.heading(if prog.etiqueta.is_empty() { "Preparando…".to_string() } else { prog.etiqueta.clone() });
-                    let f = if prog.total > 0 { prog.hecho as f64 / prog.total as f64 } else { 0.0 };
-                    ui.progress(f).w_fill();
-                    ui.text(format!("{} de {}", gb(prog.hecho), gb(prog.total))).text_sm().muted();
+                    barra(ui, prog);
+                    if prog.pausable && ui.button("Pausar").icon(IconName::Pause).outline().small().clicked() {
+                        descargas::pausar();
+                    }
                     if let Some(id) = &prog.nube {
                         ui.row().gap(10).items_center().children(|ui| {
                             ui.text(format!("Ultimate anti crappy internet · instancia {id} en AWS")).text_sm().font_semibold().text_color(Color::hex(AZUL));
@@ -295,6 +337,10 @@ impl Estacion {
                     ui.row().gap(10).items_center().children(|ui| { ui.spinner(); ui.heading("Cargando el modelo en la GPU…"); });
                     ui.text("La primera vez tarda unos minutos: la estación prueba cuánta memoria de video usar y mide la velocidad.").muted();
                 });
+            }
+            Fase::Error if error.as_deref() == Some(descargas::EN_PAUSA) => {
+                ui.alert(format!("Lo descargado está guardado ({} de {}).", gb(prog.hecho), gb(prog.total))).title("Descarga en pausa").primary();
+                if ui.button("Reanudar").icon(IconName::Play).primary().clicked() { self.preparar_y_arrancar(); }
             }
             Fase::Error => {
                 ui.alert(error.unwrap_or_default()).title("Algo falló").danger();
@@ -409,8 +455,90 @@ impl Estacion {
             self.pagina = Pagina::Inicio;
             self.preparar_y_arrancar();
         }
+        self.carpeta_de_modelos(ui, cfg);
         self.anti_crappy(ui, cfg);
         self.llevar_a_otra_pc(ui, cfg);
+    }
+
+    /// Dónde se guardan los modelos y el motor, con «Cambiar carpeta…» y mudanza.
+    fn carpeta_de_modelos(&mut self, ui: &mut Ui<'_>, cfg: &Config) {
+        let moviendo = self.moviendo.load(Ordering::SeqCst);
+        if let Some(r) = self.fin_mudanza.lock().unwrap().take() {
+            match r { Ok(m) => self.aviso = Some(m), Err(e) => self.error_traslado = Some(e) }
+            self.ocupado_datos = None;
+        }
+        let raiz = config::raiz_datos();
+        let ocupado = *self.ocupado_datos.get_or_insert_with(|| crate::mudanza::ocupado(&raiz));
+        let fase = self.est.lock().unwrap().fase;
+        ui.card().gap(10).children(|ui| {
+            ui.heading("Dónde se guardan los modelos");
+            ui.text(raiz.display().to_string()).font_medium();
+            ui.text(format!("Modelos y motor: {}", gb(ocupado))).text_sm().muted();
+            if moviendo {
+                let g = self.mudanza.lock().map(|g| g.clone()).unwrap_or_default();
+                ui.text(&g.etiqueta).font_medium();
+                barra(ui, &g);
+                ui.text("La IA se vuelve a encender sola al terminar.").text_sm().muted();
+                return;
+            }
+            let descargando = fase == Fase::Descargando;
+            ui.row().gap(10).items_center().children(|ui| {
+                if ui.button("Cambiar carpeta…").icon(IconName::FolderOpen).outline().disabled(descargando).clicked() {
+                    ui.show_file_dialog("carpeta-datos", FileDialog::open_folder().title("Elige dónde guardar los modelos de Kalesa"));
+                }
+                ui.checkbox(&mut self.mover_lo_que_hay, "Mover lo que ya tengo");
+            });
+            if descargando {
+                ui.text("Espera a que termine (o pausa) la descarga para cambiar de carpeta.").text_sm().muted();
+            } else if !self.mover_lo_que_hay {
+                ui.text("Sin mover, la estación buscará los modelos en la carpeta nueva y descargará lo que falte.").text_sm().muted();
+            }
+        });
+        let _ = cfg;
+        if let Some([nueva]) = ui.file_dialog_result("carpeta-datos") {
+            let nueva = nueva.clone();
+            self.cambiar_carpeta(nueva, self.mover_lo_que_hay);
+        }
+    }
+
+    fn cambiar_carpeta(&mut self, nueva: PathBuf, mover: bool) {
+        let est = self.est.clone();
+        let proc_ = self.proceso.clone();
+        let prog = self.mudanza.clone();
+        let moviendo = self.moviendo.clone();
+        let fin = self.fin_mudanza.clone();
+        let luego = self.arrancar_luego.clone();
+        let d = self.despertador();
+        moviendo.store(true, Ordering::SeqCst);
+        std::thread::spawn(move || {
+            let origen = config::raiz_datos();
+            // El modelo tiene abiertos sus archivos: se apaga mientras se mueven.
+            let estaba = matches!(est.lock().unwrap().fase, Fase::Corriendo | Fase::Iniciando);
+            servidor::detener(&proc_);
+            if estaba { est.lock().unwrap().fase = Fase::Detenido; }
+            d();
+            let r = if mover { crate::mudanza::mover(&origen, &nueva, &prog) } else { Ok(()) };
+            let r = r.map(|()| {
+                let mut e = est.lock().unwrap();
+                e.config.carpeta_datos = Some(nueva.display().to_string());
+                // La ruta del modelo apunta a la carpeta vieja: se pasa a la nueva.
+                if let Some(a) = e.config.archivo_modelo.clone() {
+                    let a = PathBuf::from(a);
+                    let nuevo = a.strip_prefix(origen.join("modelos")).ok().map(|rel| nueva.join("modelos").join(rel));
+                    e.config.archivo_modelo = nuevo.filter(|p| p.exists()).map(|p| p.display().to_string());
+                }
+                let hay_modelo = e.config.archivo_modelo.is_some();
+                if !hay_modelo { e.fase = Fase::Preparar; }
+                e.config.guardar();
+                e.registro(format!("Carpeta de modelos: {}", nueva.display()));
+                if hay_modelo && estaba { luego.store(true, Ordering::SeqCst); }
+                if mover { format!("Modelos movidos a {}", nueva.display()) } else { format!("Ahora los modelos se guardan en {}", nueva.display()) }
+            });
+            if let Err(m) = &r { est.lock().unwrap().registro(format!("ERROR al mover los modelos: {m}")); if estaba { luego.store(true, Ordering::SeqCst); } }
+            *fin.lock().unwrap() = Some(r);
+            moviendo.store(false, Ordering::SeqCst);
+            d();
+        });
     }
 
     /// Exportar el modelo a un .zip y traerlo desde otra PC, sin volver a descargar 12–20 GB.

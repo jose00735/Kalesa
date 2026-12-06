@@ -2,7 +2,9 @@
 
 Programa en Rust con interfaz [CPUI](https://github.com/DEEIX-AI/cpui) (se dibuja en la CPU, así la GPU queda libre para el modelo).
 
-- Descarga llama.cpp para Windows con Vulkan (funciona en Radeon sin ROCm) y el modelo GGUF de Hugging Face, con reanudación.
+- Descarga llama.cpp para Windows con Vulkan (funciona en Radeon sin ROCm) y el modelo GGUF de Hugging Face con el **descargador por pedazos** (`descargador/`, tomado de Colomboracle): 4 conexiones con pedazos de 16 MB, muestra velocidad y tiempo restante, detecta conexiones colgadas (30 s), reintenta sin rendirse con espera creciente, sigue donde quedó aunque se cierre la estación o se apague la PC, verifica el SHA-256 que publican Hugging Face y GitHub, y se puede **pausar**. Los modelos ya bajados con versiones anteriores se adoptan sin volver a descargarlos (y un `.part` viejo se termina). Si un archivo no trae SHA-256, se usa la descarga simple de antes.
+- **Dónde se guardan los modelos** (*Modelo → Dónde se guardan los modelos*): por defecto `%LOCALAPPDATA%\KalesaIA`; con «Cambiar carpeta…» se elige otra (por ejemplo `E:\IA\Kalesa`) y, con «Mover lo que ya tengo», se mueven `modelos` y `llama` (en el mismo disco, al instante; entre discos, copia con progreso, comprueba y borra el original; si se corta, retoma). El modelo se apaga mientras tanto y vuelve a encender solo. Se guarda en `config.json` como `carpeta_datos`.
+- Ícono: el del kit gráfico (`icono_1N`) desde 48 px; en 16–32 px solo la corona sobre el mismo cuadro azul. Se arma con `python tools/hacer_icono.py <Kalesa_Kit_Grafico>` → `recursos/`.
 - Modelo por defecto: **Qwen 3.6 35B-A3B** (`unsloth/Qwen3.6-35B-A3B-GGUF`, UD-Q4_K_M). Intermedio: **Qwen 3.8 27B** (`unsloth/Qwen3.8-27B-GGUF`, UD-Q3_K_XL, ≈ 12 GB, cabe entero en una GPU de 16 GB). Alternativa ligera: Qwen 3.5 9B.
 - Ajuste automático a la GPU: todo lo que cabe va a la VRAM; el resto de los expertos del MoE se queda en la RAM (`--n-cpu-moe`), y si falta memoria lo reintenta solo.
 - Pasarela en la red local (puerto 8765): el teléfono se empareja con un código de 6 números y recibe un token; se anuncia por mDNS como `_kalesa-ia._tcp`.
