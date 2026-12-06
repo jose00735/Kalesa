@@ -11,3 +11,7 @@ captures/
 *.apk
 *.aab
 .kotlin/
+
+# Estación (Rust)
+estacion/target/
+estacion/instalador/*.exe
