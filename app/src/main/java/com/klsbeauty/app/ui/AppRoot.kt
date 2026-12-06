@@ -176,5 +176,6 @@ fun Pantalla(d: Destino, c: AppContainer, nav: NavHostController) {
         Destino.AJUSTES -> SettingsScreen(c, nav)
         Destino.GERENTE -> GerenteScreen(c, nav)
         Destino.ESTUDIO -> EstudioScreen(c, nav)
+        Destino.ESTRATEGIAS -> TableroScreen(c)
     }
 }

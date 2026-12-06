@@ -22,6 +22,7 @@ enum class Destino(val route: String, val titulo: String, val icono: ImageVector
     FINANZAS("finanzas", "Finanzas", Icons.Filled.AccountBalanceWallet, Seccion.SEMANAL),
     RETENCION("retencion", "Retención GRR / NRR", Icons.Filled.Loyalty, Seccion.SEMANAL),
     ESTUDIO("estudio", "Estudio de marca", Icons.Filled.Campaign, Seccion.SEMANAL),
+    ESTRATEGIAS("estrategias", "Estrategias", Icons.Filled.ViewKanban, Seccion.SEMANAL),
     RUTA("ruta", "Ruta del negocio", Icons.Filled.Flag, Seccion.MENSUAL),
     SERVICIOS("servicios", "Servicios y precios", Icons.Filled.Spa, Seccion.MENSUAL),
     REPORTES("reportes", "Reportes PDF", Icons.Filled.PictureAsPdf, Seccion.MENSUAL),

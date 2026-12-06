@@ -217,6 +217,22 @@ object Reglas {
     }
 }
 
+/** Deja en el tablero (columna Ideas) las campañas de fechas comerciales que empiezan en la próxima semana. */
+suspend fun prepararFechas(c: AppContainer, hoy: LocalDate = LocalDate.now()): List<String> {
+    val cfg = c.ia.actual()
+    val nuevas = mutableListOf<String>()
+    Calendario.proximas(hoy, 7).filter { it.area in cfg.areas && it.desde <= hoy.plusDays(7) }.forEach { f ->
+        val clave = "cal-${f.clave}"
+        if (c.repo.estrategias.existe(clave) == 0) {
+            c.repo.estrategias.upsert(com.klsbeauty.app.data.db.EstrategiaEntity(titulo = "Campaña: ${f.nombre}", area = f.area.name, origen = "CALENDARIO", clave = clave,
+                descripcion = "Fecha clave: ${f.dia}. Empezar desde ${f.desde}.\n" + f.ideas.joinToString("\n") { "• $it" },
+                medir = "Servicios y ventas de la temporada frente a las semanas anteriores"))
+            nuevas += "📅 ${f.nombre}: la campaña empieza el ${f.desde}"
+        }
+    }
+    return nuevas
+}
+
 /** Compara lo que reporta la administradora con lo registrado en la app. */
 suspend fun revisarReporte(c: AppContainer, servicios: Int, caja: Long, dia: LocalDate = LocalDate.now()): String {
     val ventas = c.repo.visits.list().filter { it.day == dia.toEpochDay() }
@@ -245,6 +261,7 @@ class GerenteWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
         if (m == Reglas.Momento.MANANA && prefs.getString("ronda", "") != hoy) {
             prefs.edit().putString("ronda", hoy).apply()
             if (Area.FINANZAS in cfg.areas) lineas += "🎯 " + calcularCuota(c).frase()
+            lineas += prepararFechas(c)
             val semanal = LocalDate.now().dayOfWeek == DayOfWeek.MONDAY
             runCatching { rondaGerente(applicationContext, c, semanal) }.getOrNull()?.takeIf { it.isNotBlank() }?.let {
                 lineas += it; titulo = if (semanal) "Plan de la semana" else "Buenos días, habla el gerente"

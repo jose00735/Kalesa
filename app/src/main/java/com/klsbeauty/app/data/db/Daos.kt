@@ -338,3 +338,21 @@ interface NotaDao {
     @Upsert
     suspend fun upsert(e: NotaGerente): Long
 }
+
+@Dao
+interface EstrategiaDao {
+    @Query("SELECT * FROM estrategias WHERE columna != 'DESCARTADA' ORDER BY actualizada DESC")
+    fun activas(): Flow<List<EstrategiaEntity>>
+
+    @Query("SELECT * FROM estrategias WHERE columna != 'DESCARTADA' ORDER BY actualizada DESC")
+    suspend fun listActivas(): List<EstrategiaEntity>
+
+    @Query("SELECT * FROM estrategias WHERE id = :id")
+    suspend fun get(id: Long): EstrategiaEntity?
+
+    @Query("SELECT COUNT(*) FROM estrategias WHERE clave = :clave")
+    suspend fun existe(clave: String): Int
+
+    @Upsert
+    suspend fun upsert(e: EstrategiaEntity): Long
+}

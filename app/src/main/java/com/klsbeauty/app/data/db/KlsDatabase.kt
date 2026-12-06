@@ -12,9 +12,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ServiceEntity::class, ClientEntity::class, VisitEntity::class, AppointmentEntity::class,
         ProductEntity::class, FixedCostEntity::class, ExpenseEntity::class, InvestmentEntity::class,
         ChecklistItemEntity::class, MarketPriceEntity::class, LaborRefEntity::class, StaffEntity::class,
-        PhotoEntity::class, ChangeEntity::class, SolicitudEntity::class, NotaGerente::class
+        PhotoEntity::class, ChangeEntity::class, SolicitudEntity::class, NotaGerente::class, EstrategiaEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class KlsDatabase : RoomDatabase() {
@@ -33,6 +33,7 @@ abstract class KlsDatabase : RoomDatabase() {
     abstract fun visits(): VisitDao
     abstract fun solicitudes(): SolicitudDao
     abstract fun notas(): NotaDao
+    abstract fun estrategias(): EstrategiaDao
 
     companion object {
         const val NAME = "kls_beauty.db"
@@ -66,9 +67,18 @@ abstract class KlsDatabase : RoomDatabase() {
             }
         }
 
+        /** v4 → v5: tablero de estrategias. */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `estrategias` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `titulo` TEXT NOT NULL, `descripcion` TEXT NOT NULL, `area` TEXT NOT NULL, `columna` TEXT NOT NULL, `origen` TEXT NOT NULL, `clave` TEXT NOT NULL, `creada` INTEGER NOT NULL, `actualizada` INTEGER NOT NULL, `inicio` INTEGER, `fin` INTEGER, `medir` TEXT NOT NULL, `resultado` TEXT NOT NULL)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_estrategias_columna` ON `estrategias` (`columna`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_estrategias_clave` ON `estrategias` (`clave`)")
+            }
+        }
+
         fun build(context: Context): KlsDatabase =
             Room.databaseBuilder(context.applicationContext, KlsDatabase::class.java, NAME)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build()
     }
 }

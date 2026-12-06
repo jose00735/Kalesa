@@ -37,6 +37,7 @@ fun RouteScreen(c: AppContainer, nav: NavHostController) {
                 }
             }
         }
+        item { InfoBox(BoxKind.NOTA, "El gerente sigue esta ruta", "Con la IA encendida, el Gerente sabe en qué etapa vas y empuja las tareas pendientes de la etapa actual.") }
         items(Etapas.todas, key = { it.numero }) { e ->
             val l = b.checklist.filter { it.stage == e.numero }
             val ok = l.count { it.done }

@@ -237,3 +237,31 @@ data class NotaGerente(
     val vigente: Boolean = true,
     val solicitudId: Long? = null
 )
+
+
+/** Tablero de estrategias del negocio: de la idea a hecha, con cómo medirla y su resultado. */
+@Entity(tableName = "estrategias", indices = [Index(value = ["columna"]), Index(value = ["clave"])])
+data class EstrategiaEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val titulo: String,
+    val descripcion: String = "",
+    val area: String = "MARKETING",
+    val columna: String = IDEA,
+    val origen: String = "DUEÑA",
+    val clave: String = "",
+    val creada: Long = System.currentTimeMillis(),
+    val actualizada: Long = System.currentTimeMillis(),
+    val inicio: Long? = null,
+    val fin: Long? = null,
+    val medir: String = "",
+    val resultado: String = ""
+) {
+    companion object {
+        const val IDEA = "IDEA"
+        const val EN_CURSO = "EN_CURSO"
+        const val HECHA = "HECHA"
+        const val DESCARTADA = "DESCARTADA"
+        val COLUMNAS = listOf(IDEA, EN_CURSO, HECHA)
+        fun nombre(c: String) = when (c) { IDEA -> "Ideas"; EN_CURSO -> "En curso"; HECHA -> "Hechas"; else -> "Descartadas" }
+    }
+}

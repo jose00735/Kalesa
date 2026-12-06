@@ -177,6 +177,16 @@ val HERRAMIENTAS_GERENTE = listOf(
             requeridos = listOf("tipo", "area", "titulo", "detalle"))),
     Herramienta("preguntar", "Hazle una pregunta a la administradora cuando necesites información que no está en los datos (qué dicen las clientas, por qué pasó algo).",
         esquema("area" to AREAS_TXT, "pregunta" to "La pregunta, clara y corta")),
+    Herramienta("ruta_del_negocio", "Avance de la Ruta del negocio del manual (11 etapas, de la idea a la apertura y el crecimiento): etapa actual y tareas pendientes.", esquema()),
+    Herramienta("calendario_comercial", "Fechas comerciales que se vienen (Día de la Madre, prima, Amor y Amistad, diciembre, temporada turística…) con cuándo empezar la campaña e ideas.",
+        esquema("dias" to "Cuántos días adelante mirar, por ejemplo 60")),
+    Herramienta("manual_estrategias", "Estrategias probadas para salones (reagendar, recuperar clientas, membresía, referidas, horas valle, combos, bonos, redes, reseñas, alianzas…).",
+        esquema("area" to "Área para filtrar o vacío para todas", requeridos = emptyList())),
+    Herramienta("tablero", "El tablero de estrategias del negocio: ideas, en curso y hechas, con cómo se miden y sus resultados.", esquema()),
+    Herramienta("proponer_estrategia", "Agrega una idea al tablero de estrategias (columna Ideas). Úsala para planes de varios días o semanas; para tareas puntuales usa crear_solicitud.",
+        esquema("titulo" to "Nombre corto", "descripcion" to "Qué se hará y por qué", "area" to AREAS_TXT, "como_medir" to "Cómo sabremos si funcionó")),
+    Herramienta("mover_estrategia", "Mueve una estrategia del tablero: EN_CURSO cuando arranca, HECHA cuando termina (con su resultado), DESCARTADA si no conviene.",
+        esquema("id" to "Número de la estrategia", "columna" to "IDEA, EN_CURSO, HECHA o DESCARTADA", "resultado" to "Qué pasó o por qué se mueve", requeridos = listOf("id", "columna"))),
     Herramienta("proponer_promocion", "Propone una promoción. La app revisa que el descuento no haga perder plata; si se pasa, te dice el máximo. La dueña la aprueba y se arma el anuncio con la marca.",
         esquema("servicio" to "Nombre del servicio", "descuento" to "Porcentaje, número", "vigencia" to "Por ejemplo 'solo hoy', 'martes y miércoles', 'esta semana'",
             "objetivo" to "Para qué: llenar huecos, recuperar clientas, subir ticket…"))
@@ -257,8 +267,67 @@ suspend fun ejecutarHerramienta(c: AppContainer, l: Llamada): String {
                 }
             }
         }
+        "ruta_del_negocio" -> resumenRuta(c).second
+        "calendario_comercial" -> JsonArray().apply {
+            Calendario.proximas(dias = numero(l, "dias", 60)).forEach { f -> add(JsonObject().apply {
+                addProperty("fecha", f.nombre); addProperty("dia", f.dia.toString()); addProperty("empezar_campana", f.desde.toString())
+                addProperty("hasta", f.hasta.toString()); addProperty("area", f.area.name); add("ideas", JsonArray().apply { f.ideas.forEach { add(it) } })
+            }) }
+            add(JsonObject().apply { addProperty("nota", "Quincenas: muchas clientas reciben pago el 15 y el 30; agendan 1–2 días después. Hoy " + (if (Calendario.esQuincena()) "SÍ" else "no") + " es quincena.") })
+        }.toString()
+        "manual_estrategias" -> {
+            val a = l.args.get("area")?.asString?.uppercase().orEmpty()
+            Playbook.jugadas.filter { a.isBlank() || it.area.name == a }.joinToString("\n") { "• ${it.titulo} [${it.area.name}] — Cuándo: ${it.cuando}. Cómo: ${it.como}. Medir: ${it.medir}" }
+        }
+        "tablero" -> c.repo.estrategias.listActivas().joinToString("\n") { e ->
+            "#${e.id} [${e.columna}/${e.area}] ${e.titulo}" + (if (e.medir.isNotBlank()) " · medir: ${e.medir}" else "") + (if (e.resultado.isNotBlank()) " · resultado: ${e.resultado}" else "")
+        }.ifBlank { "Tablero vacío." }
+        "proponer_estrategia" -> {
+            val a = area(l)
+            if (a != Area.GENERAL && a !in cfg.areas) return "El área ${a.titulo} está apagada por la dueña."
+            val titulo = l.args.get("titulo")?.asString?.take(100) ?: return "Falta el título"
+            if (c.repo.estrategias.listActivas().any { it.titulo.equals(titulo, true) }) return "Esa estrategia ya está en el tablero"
+            val id = c.repo.estrategias.upsert(com.klsbeauty.app.data.db.EstrategiaEntity(titulo = titulo, descripcion = l.args.get("descripcion")?.asString?.take(800).orEmpty(),
+                area = a.name, origen = "IA", medir = l.args.get("como_medir")?.asString?.take(200).orEmpty()))
+            "Estrategia #$id agregada a Ideas"
+        }
+        "mover_estrategia" -> {
+            val id = numero(l, "id", -1).toLong()
+            val e = c.repo.estrategias.get(id) ?: return "No existe la estrategia #$id"
+            val col = l.args.get("columna")?.asString?.uppercase()?.takeIf { it in setOf("IDEA", "EN_CURSO", "HECHA", "DESCARTADA") } ?: return "Columna no válida"
+            val res = l.args.get("resultado")?.asString.orEmpty()
+            val ahora = System.currentTimeMillis()
+            c.repo.estrategias.upsert(e.copy(columna = col, actualizada = ahora, resultado = if (res.isNotBlank()) res else e.resultado,
+                inicio = if (col == "EN_CURSO" && e.inicio == null) ahora else e.inicio, fin = if (col == "HECHA") ahora else e.fin))
+            c.repo.notas.upsert(NotaGerente(tipo = if (col == "HECHA") "RESULTADO" else "DECISION", area = e.area, texto = "Estrategia «${e.titulo}» → ${com.klsbeauty.app.data.db.EstrategiaEntity.nombre(col)}" + if (res.isNotBlank()) ": $res" else ""))
+            "Estrategia #$id movida a ${com.klsbeauty.app.data.db.EstrategiaEntity.nombre(col)}"
+        }
         else -> "Herramienta desconocida"
     }
+}
+
+/** (línea corta, detalle) del avance de la Ruta del negocio. */
+suspend fun resumenRuta(c: AppContainer): Pair<String, String> {
+    val items = c.repo.checklist.all().first()
+    if (items.isEmpty()) return "Ruta del negocio sin cargar" to "La ruta no tiene tareas cargadas."
+    val hechas = items.count { it.done }
+    val pct = hechas * 100 / items.size
+    val etapas = com.klsbeauty.app.data.Etapas.todas
+    val actual = etapas.firstOrNull { e -> items.any { it.stage == e.numero && !it.done } }
+    val linea = if (actual == null) "Ruta del negocio completa ✓ ($pct %)" else
+        "Ruta del negocio: $pct % (${hechas}/${items.size}). Etapa actual: ${actual.numero} · ${actual.nombre} (${actual.cuando}) — ${actual.objetivo}"
+    val detalle = buildString {
+        appendLine(linea)
+        etapas.forEach { e ->
+            val l = items.filter { it.stage == e.numero }
+            if (l.isNotEmpty()) appendLine("Etapa ${e.numero} ${e.nombre} [${e.cuando}]: ${l.count { it.done }}/${l.size}")
+        }
+        actual?.let { e ->
+            appendLine("Pendientes de la etapa actual:")
+            items.filter { it.stage == e.numero && !it.done }.sortedBy { it.sortOrder }.take(8).forEach { appendLine("- ${it.text}") }
+        }
+    }
+    return linea to detalle.trim()
 }
 
 /** Instrucciones del gerente, armadas con la intensidad, las áreas encendidas, la cuota y su memoria. */
@@ -266,6 +335,9 @@ suspend fun sistemaGerente(c: AppContainer, cfg: IaConfig): String {
     val q = calcularCuota(c)
     val memoria = c.repo.notas.recientes(12).joinToString("\n") { "- ${dia(it.at)} [${it.tipo}/${it.area}] ${it.texto}" }.ifBlank { "- (vacía)" }
     val s = c.repo.settings.current()
+    val ruta = resumenRuta(c).first
+    val enCurso = c.repo.estrategias.listActivas().filter { it.columna == "EN_CURSO" }.joinToString("; ") { "#${it.id} ${it.titulo}" }.ifBlank { "ninguna" }
+    val fechas = Calendario.proximas(dias = 45).joinToString("; ") { "${it.nombre} (campaña desde ${it.desde})" }.ifBlank { "ninguna en 45 días" }
     return """
 Eres el gerente general de ${s.businessName} (${s.city}), un salón de uñas, color y belleza integral. Tienes años de experiencia sacando adelante salones de barrio en Colombia.
 Tu trabajo es hacer crecer el negocio con lo que muestran los datos. Manejas los departamentos que la dueña tiene encendidos: ${cfg.areas.filter { it != Area.GENERAL }.joinToString(", ") { it.titulo }}.
@@ -274,6 +346,9 @@ La administradora ejecuta tus órdenes y te reporta. Tú consultas, decides, asi
 Cómo trabajas:
 - Primero los números: consulta con las herramientas antes de afirmar algo. Nunca inventes cifras. Pesos colombianos con punto de miles.
 - Prioriza por impacto en la cuota del mes. Hoy: ${q.frase()}
+- $ruta. Si el negocio aún no ha completado la ruta, empuja las tareas de la etapa actual (herramienta ruta_del_negocio).
+- Estrategias en curso: $enCurso. Fechas comerciales cercanas: $fechas. Anticípate: las campañas se preparan antes de la fecha (calendario_comercial).
+- Para planes de varios días usa el tablero (proponer_estrategia, mover_estrategia) y apóyate en estrategias probadas (manual_estrategias).
 - Ordena con claridad: qué, quién, cuándo y por qué, en imperativo. Una orden por pedido.
 - Intensidad elegida por la dueña: ${cfg.intensidad.titulo} — ${cfg.intensidad.detalle} ${if (!cfg.intensidad.rutina) "No pidas reportes ni rutinas que no muevan la cuota." else ""}
 - Mercadeo: propone promociones con proponer_promocion (la app bloquea las que hagan perder plata). Prefiere llenar huecos de agenda y recuperar clientas antes que bajar precios a todas.
@@ -297,10 +372,11 @@ suspend fun rondaGerente(ctx: android.content.Context, c: AppContainer, semanal:
     val cupo = cupoHoy(c, cfg)
     val pedido = if (semanal) """
 Es lunes: haz la revisión semanal del negocio.
-1) Revisa cuota_del_mes, resumen_mes, ventas_por_servicio (30 días), ventas_por_dia_semana, retencion y huecos_agenda.
-2) Revisa tu memoria: mide con comparar_periodos los PLAN de las últimas semanas y guarda el RESULTADO.
-3) Decide máximo 3 acciones para esta semana (mercadeo, finanzas, clientas…), guárdalas como PLAN y asígnalas (cupo de hoy: $cupo pedidos).
-4) Termina con un resumen de 5 líneas para la dueña: cómo vamos, qué funcionó, qué haremos.
+1) Revisa cuota_del_mes, resumen_mes, ventas_por_servicio (30 días), ventas_por_dia_semana, retencion, huecos_agenda y ruta_del_negocio.
+2) Revisa el tablero y tu memoria: mide con comparar_periodos lo que está EN_CURSO; mueve a HECHA con su resultado lo que terminó y descarta lo que no sirvió.
+3) Mira calendario_comercial (60 días) y manual_estrategias: si se viene una fecha, deja su estrategia en el tablero con tiempo.
+4) Decide máximo 3 acciones para esta semana, pon en EN_CURSO las que arrancan y asigna las tareas (cupo de hoy: $cupo pedidos).
+5) Termina con un resumen de 5 líneas para la dueña: cómo vamos, qué funcionó, qué haremos.
 """.trimIndent() else """
 Ronda de la mañana. Revisa cuota_del_mes, resumen_hoy, huecos_agenda (3 días) y pedidos pendientes.
 Asigna solo lo que mueva la cuota hoy (cupo: $cupo pedidos). Si todo está en orden, no crees pedidos.

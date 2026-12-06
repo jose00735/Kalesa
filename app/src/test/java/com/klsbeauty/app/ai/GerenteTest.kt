@@ -67,4 +67,26 @@ class GerenteTest {
         assertTrue(comandoRapido(c, "cuota")!!.contains("servicios"))
         assertNull(comandoRapido(c, "¿cómo vamos?"))
     }
+
+    @Test fun fechasComercialesDeColombia() {
+        val f27 = Calendario.delAnio(2027).associateBy { it.clave.substringBeforeLast('-') }
+        assertEquals(LocalDate.of(2027, 5, 9), f27["madre"]!!.dia)
+        assertEquals(LocalDate.of(2027, 9, 18), f27["amor-amistad"]!!.dia)
+        assertEquals(LocalDate.of(2026, 9, 19), Calendario.delAnio(2026).first { it.clave.startsWith("amor") }.dia)
+        assertEquals(LocalDate.of(2027, 3, 28), Calendario.pascua(2027))
+        assertTrue(Calendario.proximas(LocalDate.of(2026, 12, 6), 30).any { it.clave == "diciembre-2026" })
+    }
+
+    @Test fun tableroYFechasDelCalendario() = runBlocking {
+        c.ia.areas(Area.entries.toSet())
+        val r = llamar("proponer_estrategia", "titulo" to "Bonos de regalo Día de la Madre", "descripcion" to "d", "area" to "MARKETING", "como_medir" to "bonos vendidos")
+        assertTrue(r, llamar("tablero").contains("Bonos de regalo"))
+        val id = c.repo.estrategias.listActivas().first().id
+        llamar("mover_estrategia", "id" to id.toString(), "columna" to "HECHA", "resultado" to "12 bonos")
+        assertEquals(EstrategiaEntity.HECHA, c.repo.estrategias.get(id)!!.columna)
+        val nuevas = prepararFechas(c, LocalDate.of(2027, 4, 20)) // la campaña de la Madre arranca el 18 de abril
+        assertTrue(nuevas.toString(), nuevas.any { it.contains("Madre") })
+        assertTrue(prepararFechas(c, LocalDate.of(2027, 4, 20)).isEmpty()) // no duplica
+        assertTrue(resumenRuta(c).first.isNotBlank())
+    }
 }
