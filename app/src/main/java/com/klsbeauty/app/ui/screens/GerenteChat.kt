@@ -75,7 +75,11 @@ fun GerenteChat(c: AppContainer, cfg: IaConfig, inicio: String? = null) {
 @Composable
 private fun ChatDeHoy(c: AppContainer, cfg: IaConfig, inicio: String?, onDias: () -> Unit) {
     val ctx = LocalContext.current
-    val hoy = remember { Conversaciones.hoy() }
+    // El día se vuelve a mirar mientras el chat está abierto: si pasa la medianoche, los mensajes
+    // nuevos se guardan en el día nuevo y la pantalla tiene que seguirlos (antes se quedaba en el
+    // día en que se abrió y no aparecía nada más).
+    var hoy by remember { mutableLongStateOf(Conversaciones.hoy()) }
+    LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(15_000); hoy = Conversaciones.hoy() } }
     val mensajes by rememberFlow(emptyList<ChatMensajeEntity>(), hoy) { c.repo.chat.mensajesDe(hoy) }
     val anteriores by rememberFlow(emptyList<ChatDiaEntity>(), hoy) { c.repo.chat.anteriores(hoy) }
     var texto by remember { mutableStateOf("") }
@@ -83,7 +87,9 @@ private fun ChatDeHoy(c: AppContainer, cfg: IaConfig, inicio: String?, onDias: (
     val pensando by ChatEnCurso.pensando.collectAsState()
     val enVivo by ChatEnCurso.enVivo.collectAsState()
     val alFrente by ChatEnCurso.appAlFrente.collectAsState()
-    LaunchedEffect(alFrente) { if (alFrente) ChatEnCurso.leido(ctx) }
+    LaunchedEffect(alFrente) { if (alFrente) { hoy = Conversaciones.hoy(); ChatEnCurso.leido(ctx) } }
+    // Cuando el gerente termina de responder (pudo cruzar la medianoche mientras pensaba).
+    LaunchedEffect(pensando) { hoy = Conversaciones.hoy() }
     DisposableEffect(Unit) {
         ChatEnCurso.chatVisible.value = true
         ChatEnCurso.leido(ctx)
@@ -96,6 +102,7 @@ private fun ChatDeHoy(c: AppContainer, cfg: IaConfig, inicio: String?, onDias: (
     fun enviar(t: String) {
         if (t.isBlank() || pensando) return
         texto = ""
+        hoy = Conversaciones.hoy() // el mensaje se guarda en este día: que la pantalla lo muestre
         ChatEnCurso.enviar(ctx, c, t)
     }
 

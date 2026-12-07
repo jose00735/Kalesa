@@ -57,7 +57,7 @@ class SimuladorTest {
                 w("laura") && hora != null -> llamada("agendar_cita", "clienta" to "Laura Gómez", "servicio" to "pedicure", "fecha" to manana, "hora" to hora)
                 w("laura") -> llamada("agendar_cita", "clienta" to "Laura Gómez", "servicio" to "pedicure", "fecha" to manana, "hora" to "15:00")
                 w("daniela") && w("agendame|ponme") -> llamada("agendar_cita", "clienta" to "Daniela Ortiz", "servicio" to "manicure", "fecha" to manana, "hora" to "15:00")
-                w("ruiz") -> llamada("agendar_cita", "clienta" to "Ana Ruiz", "servicio" to "manicure", "fecha" to Reloj.hoy().plusDays(2).toString(), "hora" to "10:00")
+                w("ruiz") -> llamada("agendar_cita", "clienta" to "Ana Ruiz", "servicio" to "manicure", "fecha" to Reloj.hoy().plusDays(2).toString(), "hora" to (hora ?: "10:00"))
                 w("ana") && w("agenda") -> llamada("agendar_cita", "clienta" to "Ana", "servicio" to "manicure", "fecha" to Reloj.hoy().plusDays(2).toString(), "hora" to "10:00")
                 w("no viene") -> llamada("buscar_clienta", "nombre" to "Marcela Rojas")
                 w("como vamos") -> llamada("cuota_del_mes")
@@ -77,7 +77,9 @@ class SimuladorTest {
             return Respuesta(when {
                 "Responde SOLO un JSON" in ins -> """{"accion":"HECHA","respuesta":"Listo, ya lo hice"}"""
                 "Escribe solo el pedido" in ins || "Escribe en una" in ins -> "Promo de manicure semipermanente esta semana"
-                "Te sirve a las" in ultimoGerente -> "a las " + Regex("""\d{1,2}:\d{2}""").find(ultimoGerente)!!.value + " para Laura"
+                // Contesta por la clienta de la que se está hablando (según la fecha real, la demo puede tener ocupada la hora de Ana).
+                "Te sirve a las" in ultimoGerente -> "a las " + Regex("""\d{1,2}:\d{2}""").find(ultimoGerente)!!.value +
+                    (if (mensajes.any { "Ruiz" in it.texto }) " para Ana Ruiz" else " para Laura")
                 "cuál es" in ultimoGerente -> "Ana Ruiz"
                 "Carolina" !in sistema -> """{"plantilla":"PROMO","etiqueta":"Esta semana","titulo":"Manos impecables","subtitulo":"Manicure semipermanente","detalle":"Solo esta semana","caption":"Ven por tus uñas"}"""
                 else -> "FIN"
