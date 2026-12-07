@@ -41,6 +41,17 @@ object ChatEnCurso {
     val sinLeer = MutableStateFlow(0)
     /** La notificación pidió abrir el chat. */
     val pedirAbrir = MutableStateFlow(false)
+    /** El gerente armó una promoción en el chat: la app va al Estudio de marca y crea el anuncio a la vista. */
+    val abrirEstudio = MutableStateFlow<Long?>(null)
+
+    /** La pidió la dueña en el chat, así que queda aprobada (igual que al tocar «Aprobar» en Pedidos). */
+    private suspend fun aprobarPromo(c: AppContainer, id: Long) {
+        val s = c.repo.solicitudes.get(id) ?: return
+        if (s.estado != com.klsbeauty.app.data.db.SolicitudEntity.PENDIENTE) return
+        c.repo.notas.upsert(com.klsbeauty.app.data.db.NotaGerente(tipo = "PLAN", area = "MARKETING",
+            texto = "Promoción aprobada: ${s.titulo.removePrefix("Aprueba: ")}. Medir en 7 días.", solicitudId = s.id))
+        c.repo.solicitudes.upsert(s.copy(estado = com.klsbeauty.app.data.db.SolicitudEntity.HECHA, respuesta = "Aprobada desde el chat"))
+    }
 
     fun viendo(): Boolean = chatVisible.value && appAlFrente.value
 
@@ -62,13 +73,15 @@ object ChatEnCurso {
                 Conversaciones.guardar(c.repo, ChatMensajeEntity.DUENA, pregunta)
                 // El gerente ve solo la conversación de hoy; lo de días anteriores lo recuerda por su bitácora.
                 val contexto = c.repo.chat.listMensajesDe(Conversaciones.hoy()).filter { !it.error }.map { Msg(it.rol, it.texto) }
+                var promo: Long? = null
                 val r = runCatching {
-                    withContext(EnVivo { enVivo.value = it }) { atenderMensaje(app, c, contexto).first }
+                    withContext(EnVivo { enVivo.value = it }) { atenderMensaje(app, c, contexto) { promo = it }.first }
                 }
                 val (texto, error) = r.fold(
                     { it.ifBlank { "Listo." } to false },
                     { (it.message ?: "No pude responder. Revisa la conexión del motor de IA.") to true })
                 Conversaciones.guardar(c.repo, ChatMensajeEntity.GERENTE, texto, error = error)
+                promo?.let { aprobarPromo(c, it); abrirEstudio.value = it }
                 if (!viendo()) {
                     sinLeer.value += 1
                     NotificacionChat.mensaje(app, texto, error)

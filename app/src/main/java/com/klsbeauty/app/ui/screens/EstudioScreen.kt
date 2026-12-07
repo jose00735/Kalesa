@@ -23,6 +23,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -50,7 +52,7 @@ private const val MAX_CARTA = 8
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun EstudioScreen(c: AppContainer, nav: NavHostController, promoId: Long? = null) {
+fun EstudioScreen(c: AppContainer, nav: NavHostController, promoId: Long? = null, auto: Boolean = false) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val b = rememberBiz(c)
@@ -211,6 +213,33 @@ fun EstudioScreen(c: AppContainer, nav: NavHostController, promoId: Long? = null
         caption = "Nueva membresía ${pl.nombre}: tus servicios fijos cada mes, con prioridad en la agenda. Pregúntanos por WhatsApp.\n\n${Marca.HASHTAGS}"
     }
 
+    fun crearConIa(): kotlinx.coroutines.Job? {
+        if (pedido.isBlank() || trabajando) return null
+        trabajando = true
+        return scope.launch {
+            try {
+                val r = if (cfg.listo(cfg.anuncios)) Marca.redactar(ctx, cfg, pedido, b.services) else Marca.plantillaFija(pedido, b.services).copy(ajustes = listOf("${cfg.anuncios.titulo} no está configurada; usé la plantilla fija"))
+                pieza = r.pieza.copy(foto = pieza.foto); caption = r.caption; ajustes = r.ajustes; motorUsado = r.motor
+                when (r.pieza.plantilla) {
+                    Plantilla.SERVICIO -> r.servicio?.let { destacado = it.id }
+                    Plantilla.CARTA -> {
+                        val cat = r.servicio?.category
+                        seleccion = masVendidos(if (cat != null) activos.filter { it.category == cat } else activos, MAX_CARTA)
+                    }
+                    else -> Unit
+                }
+                revisarDescuento(r.servicio, r.descuento)
+            } finally { trabajando = false }
+        }
+    }
+
+    // Para mostrar el anuncio creándose cuando llega del chat: dónde están el pedido y la vista previa.
+    val desplazo = rememberScrollState()
+    var yPedido by remember { mutableIntStateOf(0) }
+    var yVista by remember { mutableIntStateOf(0) }
+    var autoHecho by androidx.compose.runtime.saveable.rememberSaveable(promoId) { mutableStateOf(false) }
+    var desdeElChat by remember { mutableStateOf(false) }
+
     // Promoción aprobada desde el Gerente: arma el anuncio con el servicio, el descuento y la vigencia
     LaunchedEffect(promoId, b.services.size) {
         val id = promoId ?: return@LaunchedEffect
@@ -225,6 +254,23 @@ fun EstudioScreen(c: AppContainer, nav: NavHostController, promoId: Long? = null
         pieza = r.pieza.copy(etiqueta = vig.ifBlank { r.pieza.etiqueta }.replaceFirstChar { it.uppercase() }, foto = pieza.foto)
         caption = r.caption; motorUsado = "Promoción aprobada del Gerente"
         revisarDescuento(sv, pct)
+        // Llegó del chat: el pedido se escribe a la vista y la IA arma el anuncio mientras lo miras.
+        if (auto && !autoHecho) {
+            autoHecho = true
+            desdeElChat = true
+            val obj = j.get("objetivo")?.asString.orEmpty()
+            // En el scope de la pantalla: si la lista de servicios cambia, este efecto se reinicia y no debe cortar la animación.
+            scope.launch {
+            kotlinx.coroutines.delay(350) // que la pantalla termine de acomodarse
+            desplazo.animateScrollTo(yPedido)
+            val completo = ("Promoción: " + pedido + (if (obj.isNotBlank()) ". Objetivo: $obj" else "")).trim()
+            pedido = ""
+            for (i in 1..completo.length) { pedido = completo.take(i); kotlinx.coroutines.delay(18) }
+            crearConIa()?.join()
+            kotlinx.coroutines.delay(250)
+            desplazo.animateScrollTo(yVista)
+            }
+        }
     }
 
     val ideas = remember(activos, planes, b.visits.size) {
@@ -246,7 +292,7 @@ fun EstudioScreen(c: AppContainer, nav: NavHostController, promoId: Long? = null
 
     suspend fun generarFinal(): Bitmap = withContext(Dispatchers.Default) { lienzo.dibujar(final.first, formato) }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(desplazo).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         PageHeader("Siempre con la marca", "Estudio de marca")
 
         SectionTitle("Ideas para tu próximo anuncio")
@@ -262,27 +308,12 @@ fun EstudioScreen(c: AppContainer, nav: NavHostController, promoId: Long? = null
             }
         }
 
-        KlsCard {
+        if (desdeElChat) InfoBox(BoxKind.IDEA, "Promoción del chat", if (trabajando) "El gerente la propuso y quedó aprobada. Creando el anuncio…" else "Listo: revísalo, cámbiale lo que quieras y compártelo.")
+        KlsCard(Modifier.onGloballyPositioned { yPedido = it.positionInParent().y.toInt() }) {
             Text("¿Qué quieres anunciar?", style = MaterialTheme.typography.titleMedium, color = Kls.Azul)
             OutlinedTextField(pedido, { pedido = it }, placeholder = { Text("Ej: anuncia que hoy hay 40 % en uñas, o «carta con los precios de cejas y pestañas»") }, colors = klsFieldColors(), modifier = Modifier.fillMaxWidth(), minLines = 2)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(enabled = pedido.isNotBlank() && !trabajando, onClick = {
-                    trabajando = true
-                    scope.launch {
-                        val r = if (cfg.listo(cfg.anuncios)) Marca.redactar(ctx, cfg, pedido, b.services) else Marca.plantillaFija(pedido, b.services).copy(ajustes = listOf("${cfg.anuncios.titulo} no está configurada; usé la plantilla fija"))
-                        pieza = r.pieza.copy(foto = pieza.foto); caption = r.caption; ajustes = r.ajustes; motorUsado = r.motor
-                        when (r.pieza.plantilla) {
-                            Plantilla.SERVICIO -> r.servicio?.let { destacado = it.id }
-                            Plantilla.CARTA -> {
-                                val cat = r.servicio?.category
-                                seleccion = masVendidos(if (cat != null) activos.filter { it.category == cat } else activos, MAX_CARTA)
-                            }
-                            else -> Unit
-                        }
-                        revisarDescuento(r.servicio, r.descuento)
-                        trabajando = false
-                    }
-                }, colors = ButtonDefaults.buttonColors(containerColor = Kls.Azul)) { Text(if (trabajando) "Redactando…" else "Crear con IA") }
+                Button(enabled = pedido.isNotBlank() && !trabajando, onClick = { crearConIa() }, colors = ButtonDefaults.buttonColors(containerColor = Kls.Azul)) { Text(if (trabajando) "Redactando…" else "Crear con IA") }
                 TextButton(onClick = { val r = Marca.plantillaFija(pedido, b.services); pieza = r.pieza.copy(foto = pieza.foto); caption = r.caption; motorUsado = r.motor; ajustes = emptyList(); revisarDescuento(r.servicio, r.descuento) },
                     enabled = pedido.isNotBlank()) { Text("Sin IA", color = Kls.Oro) }
             }
@@ -301,7 +332,7 @@ fun EstudioScreen(c: AppContainer, nav: NavHostController, promoId: Long? = null
                 colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Kls.Azul, selectedLabelColor = Kls.OroBrillo)) }
         }
 
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxWidth().onGloballyPositioned { yVista = it.positionInParent().y.toInt() }, contentAlignment = Alignment.Center) {
             vista?.let {
                 Image(it.asImageBitmap(), "Vista previa", Modifier.fillMaxWidth(if (formato == Formato.POST) .85f else .62f)
                     .aspectRatio(formato.w.toFloat() / formato.h).clip(RoundedCornerShape(8.dp)).border(1.dp, Kls.Linea, RoundedCornerShape(8.dp)))

@@ -197,7 +197,8 @@ val HERRAMIENTAS_GERENTE = listOf(
         esquema("nombre" to "Nombre corto del plan", "precio" to "Precio por periodo en pesos, número", "dias" to "Días por periodo (30 = mensual)",
             "incluye" to "Servicios y veces por periodo, separados por coma. Ej: '2 x Manicure semipermanente, 1 x Diseño de cejas'",
             "beneficio" to "Beneficio extra (diseño incluido, prioridad en agenda…) o vacío", requeridos = listOf("nombre", "precio", "incluye"))),
-    Herramienta("proponer_promocion", "Propone una promoción. La app revisa que el descuento no haga perder plata; si se pasa, te dice el máximo. La dueña la aprueba y se arma el anuncio con la marca.",
+    Herramienta("proponer_promocion", "Propone una promoción. La app revisa que el descuento no haga perder plata; si se pasa, te dice el máximo. La dueña la aprueba y se arma el anuncio con la marca. " +
+        "En el chat con la dueña (cuando ella pide una campaña o promoción), al proponerla queda aprobada y la app abre el Estudio de marca y crea el anuncio a la vista: díselo en una línea.",
         esquema("servicio" to "Nombre del servicio", "descuento" to "Porcentaje, número", "vigencia" to "Por ejemplo 'solo hoy', 'martes y miércoles', 'esta semana'",
             "objetivo" to "Para qué: llenar huecos, recuperar clientas, subir ticket…")),
     Herramienta("por_aclarar", "Lo que todavía no tienes claro del negocio (temas abiertos con su número y por qué importan). Revísalo en el recorrido y cuando la dueña pregunte qué falta.", esquema()),
@@ -509,14 +510,21 @@ Termina con un mensaje de 3 líneas para la dueña que incluya cuántos servicio
 }
 
 /** Punto único de conversación con el gerente, para la app y para canales futuros (WhatsApp). */
-suspend fun atenderMensaje(ctx: android.content.Context, c: AppContainer, historial: List<Msg>): Pair<String, List<Msg>> {
+suspend fun atenderMensaje(ctx: android.content.Context, c: AppContainer, historial: List<Msg>,
+                           alProponerPromo: (Long) -> Unit = {}): Pair<String, List<Msg>> {
     val cfg = c.ia.actual()
     val motor = motorUtil(cfg, cfg.gerente, c.ia) ?: throw IaError("No hay ningún motor de IA listo. Conecta tu PC, un servicio gratis (Gemini, Groq u OpenRouter) o Claude en Ajustes → Inteligencia artificial.")
     val usadas = java.util.Collections.synchronizedList(mutableListOf<String>())
     val efectos = Efectos()
     // Solo el chat puede borrar, restaurar y editar (las rondas automáticas no tienen esas herramientas).
     val (texto, msgs) = conversar(proveedor(ctx, cfg, motor), sistemaFijo(c, cfg), conDatos(c, historial), HERRAMIENTAS_GERENTE + HERRAMIENTAS_BORRADO + HERRAMIENTAS_CLIENTAS + HERRAMIENTAS_EDICION,
-        { l -> usadas += l.nombre; ejecutarBorrado(c, l, efectos) ?: ejecutarClientas(c, l, efectos) ?: ejecutarEdicion(c, l, efectos) ?: ejecutarHerramienta(c, l) })
+        { l ->
+            usadas += l.nombre
+            val r = ejecutarBorrado(c, l, efectos) ?: ejecutarClientas(c, l, efectos) ?: ejecutarEdicion(c, l, efectos) ?: ejecutarHerramienta(c, l)
+            // Promoción armada en el chat: la app la lleva al Estudio de marca para crear el anuncio.
+            if (l.nombre == "proponer_promocion") Regex("""^Promoción #(\d+) propuesta""").find(r)?.groupValues?.get(1)?.toLongOrNull()?.let(alProponerPromo)
+            r
+        })
     return conAvisoDeFacultades(texto, usadas, efectos) to msgs
 }
 

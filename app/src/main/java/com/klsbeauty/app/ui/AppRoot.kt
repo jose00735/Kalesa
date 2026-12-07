@@ -109,6 +109,17 @@ private fun MainScaffold(c: AppContainer) {
     var chatAbierto by remember { mutableStateOf(false) }
     val pedirChat by com.klsbeauty.app.ai.ChatEnCurso.pedirAbrir.collectAsState()
     LaunchedEffect(pedirChat) { if (pedirChat) { com.klsbeauty.app.ai.ChatEnCurso.pedirAbrir.value = false; if (!chatVisible) chatAbierto = true } }
+    // Promoción armada en el chat: cierra el chat y va al Estudio de marca, donde el anuncio se crea a la vista.
+    // Si la app estaba en segundo plano, espera a que vuelvas para que lo veas.
+    val promoDelChat by com.klsbeauty.app.ai.ChatEnCurso.abrirEstudio.collectAsState()
+    val appAlFrente by com.klsbeauty.app.ai.ChatEnCurso.appAlFrente.collectAsState()
+    LaunchedEffect(promoDelChat, appAlFrente) {
+        val id = promoDelChat ?: return@LaunchedEffect
+        if (!appAlFrente) return@LaunchedEffect
+        com.klsbeauty.app.ai.ChatEnCurso.abrirEstudio.value = null
+        chatAbierto = false
+        nav.navigate("estudio?promo=$id&auto=true") { launchSingleTop = true }
+    }
     if (chatAbierto) {
         ModalBottomSheet(onDismissRequest = { chatAbierto = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = Kls.Fondo) {
@@ -204,8 +215,10 @@ private fun MainScaffold(c: AppContainer) {
                 composable("membresias?propuesta={propuesta}", listOf(navArgument("propuesta") { type = NavType.LongType; defaultValue = 0L })) {
                     MembresiasScreen(c, it.arguments?.getLong("propuesta")?.takeIf { p -> p > 0 })
                 }
-                composable("estudio?promo={promo}", listOf(navArgument("promo") { type = NavType.LongType; defaultValue = 0L })) {
-                    EstudioScreen(c, nav, it.arguments?.getLong("promo")?.takeIf { p -> p > 0 })
+                composable("estudio?promo={promo}&auto={auto}", listOf(
+                    navArgument("promo") { type = NavType.LongType; defaultValue = 0L },
+                    navArgument("auto") { type = NavType.BoolType; defaultValue = false })) {
+                    EstudioScreen(c, nav, it.arguments?.getLong("promo")?.takeIf { p -> p > 0 }, auto = it.arguments?.getBoolean("auto") == true)
                 }
             }
         }
