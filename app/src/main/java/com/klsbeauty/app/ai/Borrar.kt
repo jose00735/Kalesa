@@ -43,11 +43,14 @@ class Efectos {
     val borro get() = lineas.any { it.startsWith(BORRADO) }
     val restauro get() = lineas.any { it.startsWith(RESTAURADO) }
     val tocoClientas get() = lineas.any { it.startsWith(CLIENTA) }
+    /** Cambió algún dato (fichas de clientas, precios, inventario…). */
+    val edito get() = lineas.any { it.startsWith(CLIENTA) || it.startsWith(EDITADO) }
 
     companion object {
         const val BORRADO = "🗑 Borrado:"
         const val RESTAURADO = "↩ Restaurado:"
         const val CLIENTA = "👤"
+        const val EDITADO = "✏"
     }
 }
 

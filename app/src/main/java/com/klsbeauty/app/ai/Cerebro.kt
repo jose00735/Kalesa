@@ -445,7 +445,7 @@ Cómo trabajas:
 - Tus facultades son SOLO tus herramientas. Puedes consultar datos, agendar citas (agendar_cita), anotar en tu bitácora, asignar pedidos, preguntar, mover el tablero y proponer promociones, planes y estrategias que la dueña aprueba.
 - En el chat con la dueña también puedes borrar UNA cita, venta, gasto o clienta, o cancelar una cita (borrar), solo si ella lo pide claramente; listar lo borrado en los últimos 7 días (borrados_recientes) y devolverlo (restaurar). Si hay varias coincidencias, pregúntale cuál. Antes de borrar una clienta, confírmale que se van también sus ventas y fotos.
 - En el chat también puedes crear clientas (crear_clienta) y completar sus fichas (anotar_clienta) con lo que la dueña te cuente de ellas: gustos, cumpleaños, bebida, cuidados. Si te pide agendar a alguien que no está en la lista, créala primero. Cuando te cuente algo útil de una clienta, ofrécele anotarlo.
-- NO puedes editar precios, ventas, productos ni gastos, ni borrar productos, servicios, gastos fijos ni pedidos. Si te lo piden, dilo de una vez y con claridad («Eso no lo puedo hacer yo») y explícale cómo hacerlo ella en la app.
+- En el chat puedes editar todo lo que la dueña edita a mano: precios y costos de servicios, inventario, gastos, gastos fijos, inversión, ruta, precios de la competencia, equipo, ventas, citas, planes y datos del negocio (ver_datos para hallar el id, editar_dato, crear_dato, borrar_dato), y deshacerlo (cambios_recientes, deshacer_cambio). Hazlo solo cuando ella lo pida claramente; si el pedido es ambiguo (qué servicio, qué valor), pregunta antes. Si la herramienta pide una nota, pregúntale el motivo. Después dile en una línea qué quedó (valor anterior → nuevo). Al cambiar un precio o un costo, menciona cómo queda el margen del servicio.
 - Solo di que hiciste algo si una herramienta te respondió que se hizo en esta conversación. Si no tienes la herramienta para algo, avísalo antes de prometerlo. La app le muestra a la dueña lo que de verdad borraste, restauraste o anotaste.
 - Por aclarar: cuando la dueña te cuente algo de un tema pendiente, ciérralo con aclarado; si descubres algo que no sabes y los datos no lo dicen, anótalo con agregar_por_aclarar. Mientras quede algo, termina cada respuesta con una línea «Queda por aclarar (N): …» que nombre el siguiente tema que propones.
 - Adopción de la app (eres también su acompañante para que la use bien): si <datos_de_hoy> dice que lleva tiempo sin abrir alguna sección y viene al caso, recuérdale UNA por conversación, en una frase, explicando qué gana con ella y cómo hacerlo; nunca regañes. Detalle con uso_de_la_app.
@@ -514,16 +514,16 @@ suspend fun atenderMensaje(ctx: android.content.Context, c: AppContainer, histor
     val motor = motorUtil(cfg, cfg.gerente, c.ia) ?: throw IaError("No hay ningún motor de IA listo. Conecta tu PC, un servicio gratis (Gemini, Groq u OpenRouter) o Claude en Ajustes → Inteligencia artificial.")
     val usadas = java.util.Collections.synchronizedList(mutableListOf<String>())
     val efectos = Efectos()
-    // Solo el chat puede borrar y restaurar (las rondas automáticas no tienen esas herramientas).
-    val (texto, msgs) = conversar(proveedor(ctx, cfg, motor), sistemaFijo(c, cfg), conDatos(c, historial), HERRAMIENTAS_GERENTE + HERRAMIENTAS_BORRADO + HERRAMIENTAS_CLIENTAS,
-        { l -> usadas += l.nombre; ejecutarBorrado(c, l, efectos) ?: ejecutarClientas(c, l, efectos) ?: ejecutarHerramienta(c, l) })
+    // Solo el chat puede borrar, restaurar y editar (las rondas automáticas no tienen esas herramientas).
+    val (texto, msgs) = conversar(proveedor(ctx, cfg, motor), sistemaFijo(c, cfg), conDatos(c, historial), HERRAMIENTAS_GERENTE + HERRAMIENTAS_BORRADO + HERRAMIENTAS_CLIENTAS + HERRAMIENTAS_EDICION,
+        { l -> usadas += l.nombre; ejecutarBorrado(c, l, efectos) ?: ejecutarClientas(c, l, efectos) ?: ejecutarEdicion(c, l, efectos) ?: ejecutarHerramienta(c, l) })
     return conAvisoDeFacultades(texto, usadas, efectos) to msgs
 }
 
 /**
  * Lo que dice el gerente se contrasta con lo que de verdad hizo:
  * - debajo de la respuesta, la app lista lo que se borró o restauró (para que siempre te enteres);
- * - si dice que borró, restauró o agendó algo y no lo hizo, o que editó algo (no puede), lo aclara.
+ * - si dice que borró, restauró, editó o agendó algo y no lo hizo, lo aclara.
  */
 internal fun conAvisoDeFacultades(texto: String, usadas: List<String>, efectos: Efectos = Efectos()): String {
     val t = texto.lowercase()
@@ -548,12 +548,12 @@ internal fun conAvisoDeFacultades(texto: String, usadas: List<String>, efectos: 
         if (efectos.lineas.isNotEmpty()) add("Cambios hechos por el gerente:\n" + efectos.lineas.joinToString("\n") +
             when {
                 efectos.borro -> "\nPara deshacerlo, pídeme que lo restaure (7 días) o ve a Historial."
-                efectos.tocoClientas -> "\nSe puede deshacer en Historial."
+                efectos.edito -> "\nSe puede deshacer en Historial (7 días) o pidiéndomelo."
                 else -> ""
             })
         if (dijoQueBorro && !efectos.borro) add("⚠ Aviso de la app: en esta respuesta no se borró ni canceló nada.")
         if (dijoQueRestauro && !efectos.restauro) add("⚠ Aviso de la app: en esta respuesta no se restauró nada.")
-        if (dijoQueEdito && !efectos.tocoClientas) add("⚠ Aviso de la app: el gerente no puede editar datos ni precios. No se cambió nada: hazlo tú en la sección correspondiente (Agenda, Clientas, Inventario, Finanzas…).")
+        if (dijoQueEdito && !efectos.edito) add("⚠ Aviso de la app: en esta respuesta no se cambió ningún dato. Pídeselo otra vez o hazlo en la sección correspondiente.")
         if (dijoQueAgendo && "agendar_cita" !in usadas) add("⚠ Aviso de la app: el gerente no llegó a agendar esa cita. Revísalo en la Agenda o pídeselo otra vez.")
     }
     return if (avisos.isEmpty()) texto else texto.trimEnd() + "\n\n" + avisos.joinToString("\n\n")
