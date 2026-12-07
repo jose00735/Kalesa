@@ -347,7 +347,7 @@ private suspend fun borrarDato(c: AppContainer, l: Llamada, efectos: Efectos): S
     val motivo = arg(l, "motivo")
     if (motivo.isBlank()) return "Para borrar hace falta el motivo. Pregúntaselo a la dueña."
     val titulo = t.titulo(e, c.repo.nombres)
-    if (!com.klsbeauty.app.auth.Huella.confirmar("Borrar: $titulo", "Lo pidió el gerente en el chat. Motivo: $motivo"))
+    if (!autorizar("borrar «$titulo»", "Lo pidió el gerente en el chat. Motivo: $motivo"))
         return "NO SE BORRÓ NADA: la dueña no confirmó con su huella. Díselo y no insistas."
     val m = Motivo("Gerente (chat): $motivo")
     if (e is ClientEntity) c.repo.borrarClienta(e, m) else c.repo.borrar(t, e, m)
@@ -375,7 +375,7 @@ private suspend fun deshacerCambio(c: AppContainer, l: Llamada, efectos: Efectos
     if (ch.accion == Accion.BORRAR) return "Ese es un borrado: usa restaurar."
     if (!c.repo.sePuedeDeshacer(ch)) return "El cambio #$id ya no se puede deshacer (ya se deshizo o pasaron más de 7 días)."
     // Deshacer una creación borra el registro: también con huella.
-    if (ch.accion == Accion.CREAR && !com.klsbeauty.app.auth.Huella.confirmar("Borrar: ${ch.titulo}", "Deshacer su creación lo borra. Lo pidió el gerente en el chat."))
+    if (ch.accion == Accion.CREAR && !autorizar("borrar «${ch.titulo}»", "Deshacer su creación lo borra. Lo pidió el gerente en el chat."))
         return "NO SE DESHIZO: la dueña no confirmó con su huella."
     c.repo.deshacer(ch, "Gerente (chat): " + arg(l, "motivo").ifBlank { "deshacer ${ch.titulo}" })
     efectos.lineas += "${Efectos.RESTAURADO} se deshizo «${ch.titulo}»"

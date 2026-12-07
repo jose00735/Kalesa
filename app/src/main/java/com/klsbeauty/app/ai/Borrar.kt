@@ -54,6 +54,17 @@ class Efectos {
     }
 }
 
+/**
+ * Pide la huella antes de borrar y, mientras espera, el chat dice que necesita la autorización
+ * (lo que el modelo alcanzó a escribir antes, como «listo, la borré», se reemplaza).
+ */
+internal suspend fun autorizar(accion: String, detalle: String): Boolean {
+    ChatEnCurso.enVivo.value = "🔒 Para $accion necesito tu autorización. Confírmala con tu huella en la ventana que se abrió."
+    val ok = com.klsbeauty.app.auth.Huella.confirmar(accion.replaceFirstChar { it.uppercase() }, detalle)
+    ChatEnCurso.enVivo.value = if (ok) "✅ Autorizado. Haciéndolo…" else "✋ No lo autorizaste: no se borró nada."
+    return ok
+}
+
 /** Ejecuta una herramienta de borrado; null si no es de este grupo. */
 suspend fun ejecutarBorrado(c: AppContainer, l: Llamada, efectos: Efectos): String? = when (l.nombre) {
     "borrados_recientes" -> borradosRecientes(c)
@@ -118,7 +129,7 @@ private suspend fun borrar(c: AppContainer, l: Llamada, efectos: Efectos): Strin
     }
     /** La dueña confirma con su huella antes de borrar; null si confirmó. */
     suspend fun sinHuella(que: String): String? =
-        if (com.klsbeauty.app.auth.Huella.confirmar("Borrar $que", "Lo pidió el gerente en el chat. Motivo: $motivo")) null
+        if (autorizar("borrar $que", "Lo pidió el gerente en el chat. Motivo: $motivo")) null
         else "NO SE BORRÓ NADA: la dueña no confirmó con su huella (canceló o no respondió). Díselo y no insistas."
     fun cual(opciones: List<String>) = "Hay ${opciones.size} que coinciden; pregúntale a la dueña cuál y vuelve a llamar con el id:\n" + opciones.take(12).joinToString("\n")
 
@@ -140,7 +151,7 @@ private suspend fun borrar(c: AppContainer, l: Llamada, efectos: Efectos): Strin
             val titulo = "cita de ${nombreDe(ap)}, ${cuando(ap.startMillis)}"
             if (que == "CANCELAR_CITA") {
                 if (ap.status == AppointmentEntity.Estado.CANCELADA) return "Esa cita ya estaba cancelada."
-                if (!com.klsbeauty.app.auth.Huella.confirmar("Cancelar la $titulo", "Lo pidió el gerente en el chat. Motivo: $motivo"))
+                if (!autorizar("cancelar la $titulo", "Lo pidió el gerente en el chat. Motivo: $motivo"))
                     return "NO SE CANCELÓ: la dueña no confirmó con su huella. Díselo y no insistas."
                 r.guardar(Tablas.citas, ap.copy(status = AppointmentEntity.Estado.CANCELADA), nota)
                 val linea = "${Efectos.BORRADO} se canceló la $titulo (sigue en la agenda como cancelada)"

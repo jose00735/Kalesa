@@ -93,6 +93,21 @@ class SeguridadTest {
         assertFalse(Huella.confirmar("Borrar", "nadie responde", esperaMs = 50))
     }
 
+    /** Primero pide la autorización y solo después dice que borró (antes alcanzaba a verse «la borré»). */
+    @Test fun pideAutorizacionAntesDeDecirQueBorro() = runBlocking {
+        val id = c.repo.clients.upsert(com.klsbeauty.app.data.db.ClientEntity(name = "Karolin López"))
+        ChatEnCurso.enVivo.value = "Listo, ya borré a Karolin López." // lo que el modelo escribió antes de llamar la herramienta
+        val r = async(kotlinx.coroutines.Dispatchers.Default) { llamar("borrar", "que" to "CLIENTA", "id" to "$id", "motivo" to "se fue a vivir lejos") }
+        val p = withTimeout(5_000) { while (Huella.pedido.value == null) delay(10); Huella.pedido.value!! }
+        assertTrue(ChatEnCurso.enVivo.value, ChatEnCurso.enVivo.value.startsWith("🔒 Para borrar a Karolin López necesito tu autorización"))
+        assertNotNull("todavía no se borra", c.repo.clients.get(id))
+        p.responder(true)
+        assertTrue(r.await().contains("Borrado"))
+        assertTrue(ChatEnCurso.enVivo.value.startsWith("✅ Autorizado"))
+        assertNull(c.repo.clients.get(id))
+        ChatEnCurso.enVivo.value = ""
+    }
+
     @Test fun detectaQueDiceQueCambioSinHacerlo() {
         val falso = "El precio del Manicure semipermanente se ajusta a $44.200."
         assertTrue(diceQueCambioUnValor(falso))
