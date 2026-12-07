@@ -45,8 +45,10 @@ class SimuladorTest {
                 }, emptyList())
             }
             // La ronda de la mañana manda un mensaje largo: ahí el gerente de mentira solo saluda
-            if (ultimo.texto.length > 300) return Respuesta("Buenos días. Queda por aclarar (0)", emptyList())
-            val t = java.text.Normalizer.normalize(ultimo.texto.lowercase(), java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}"), "")
+            // Los mensajes del chat llegan con el bloque <datos_de_hoy> delante: el gerente de mentira lo ignora.
+            val pedido = ultimo.texto.substringAfter("</datos_de_hoy>").trim()
+            if (pedido.length > 300) return Respuesta("Buenos días. Queda por aclarar (0)", emptyList())
+            val t = java.text.Normalizer.normalize(pedido.lowercase(), java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}"), "")
             fun w(x: String) = Regex("\\b($x)\\b").containsMatchIn(t)
             val manana = Reloj.hoy().plusDays(1).toString()
             val hora = Regex("""\b\d{1,2}:\d{2}\b""").find(t)?.value

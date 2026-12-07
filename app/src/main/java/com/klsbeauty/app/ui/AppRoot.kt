@@ -27,6 +27,14 @@ import com.klsbeauty.app.ui.navigation.Seccion
 import com.klsbeauty.app.ui.screens.*
 import com.klsbeauty.app.ui.theme.Kls
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
 
 private enum class Auth { LOADING, SETUP, LOGIN, IN }
 
@@ -95,6 +103,22 @@ private fun MainScaffold(c: AppContainer) {
         if (pedirBeta) { com.klsbeauty.app.beta.Simulador.pedirPantalla.value = false; nav.navigate("beta") { launchSingleTop = true } }
     }
 
+    // El chat con el gerente, a mano desde cualquier pantalla (burbuja) y al tocar su notificación.
+    val cfgIa by c.ia.config.collectAsState(initial = com.klsbeauty.app.ai.IaConfig())
+    val chatVisible by com.klsbeauty.app.ai.ChatEnCurso.chatVisible.collectAsState()
+    var chatAbierto by remember { mutableStateOf(false) }
+    val pedirChat by com.klsbeauty.app.ai.ChatEnCurso.pedirAbrir.collectAsState()
+    LaunchedEffect(pedirChat) { if (pedirChat) { com.klsbeauty.app.ai.ChatEnCurso.pedirAbrir.value = false; if (!chatVisible) chatAbierto = true } }
+    if (chatAbierto) {
+        ModalBottomSheet(onDismissRequest = { chatAbierto = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = Kls.Fondo) {
+            Box(Modifier.fillMaxWidth().fillMaxHeight(0.92f).imePadding()) {
+                com.klsbeauty.app.ui.screens.GerenteChat(c, cfgIa)
+            }
+        }
+    }
+
+    Box(Modifier.fillMaxSize()) {
     ModalNavigationDrawer(
         drawerState = drawer,
         drawerContent = {
@@ -185,6 +209,87 @@ private fun MainScaffold(c: AppContainer) {
                 }
             }
         }
+    }
+    if (!chatVisible && !teclado && cfgIa.modo != com.klsbeauty.app.ai.ModoIa.APAGADO) BurbujaChat { chatAbierto = true }
+    }
+}
+
+/** Burbuja flotante del chat (se puede arrastrar): gira mientras el gerente responde y cuenta lo no leído. */
+@Composable
+private fun BurbujaChat(onAbrir: () -> Unit) {
+    val pensando by com.klsbeauty.app.ai.ChatEnCurso.pensando.collectAsState()
+    val sinLeer by com.klsbeauty.app.ai.ChatEnCurso.sinLeer.collectAsState()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val densidad = androidx.compose.ui.platform.LocalDensity.current
+    // Dónde la dejaste (en dp): sobrevive a abrir el chat, a cambiar de pantalla y a cerrar la app.
+    var desplazo by remember { mutableStateOf(PosicionBurbuja.leer(ctx)) }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        // Hasta dónde se mueve sin salirse de la pantalla (medido desde su lugar de inicio, abajo a la derecha).
+        val izq = -(maxWidth - 60.dp - 16.dp).value
+        val arriba = -(maxHeight - 60.dp - PosicionBurbuja.ABAJO).value
+        val abajo = (PosicionBurbuja.ABAJO - 8.dp).value
+        // Como las «cabezas de chat» de Messenger: la burbuja persigue al dedo con un resorte
+        // (llega con un poquito de retraso y se pasa un pelín), y al soltarla brinca al borde más cercano.
+        var arrastrando by remember { mutableStateOf(false) }
+        val visible by androidx.compose.animation.core.animateOffsetAsState(
+            androidx.compose.ui.geometry.Offset(desplazo.x.coerceIn(izq, 8f), desplazo.y.coerceIn(arriba, abajo)),
+            androidx.compose.animation.core.spring(
+                dampingRatio = if (arrastrando) 0.6f else 0.45f,
+                stiffness = if (arrastrando) 600f else 300f),
+            label = "burbuja")
+        val escala by androidx.compose.animation.core.animateFloatAsState(
+            if (arrastrando) 1.12f else 1f,
+            androidx.compose.animation.core.spring(dampingRatio = 0.4f, stiffness = 500f), label = "escala")
+        Box(Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = PosicionBurbuja.ABAJO)
+            .offset(visible.x.dp, visible.y.dp)
+            .graphicsLayer { scaleX = escala; scaleY = escala }
+            .pointerInput(izq, arriba, abajo) {
+                detectDragGestures(
+                    onDragStart = { arrastrando = true },
+                    onDragEnd = {
+                        arrastrando = false
+                        // Se pega al lado más cercano (izquierda o derecha), a la altura donde la soltaste.
+                        val lado = if (desplazo.x < izq / 2) izq + 16f else 0f // 16 dp de margen a cada lado
+                        desplazo = androidx.compose.ui.geometry.Offset(lado, desplazo.y.coerceIn(arriba, abajo))
+                        PosicionBurbuja.guardar(ctx, desplazo)
+                    },
+                    onDragCancel = { arrastrando = false },
+                ) { cambio, d ->
+                    cambio.consume()
+                    desplazo = androidx.compose.ui.geometry.Offset(
+                        (desplazo.x + with(densidad) { d.x.toDp().value }).coerceIn(izq, 8f),
+                        (desplazo.y + with(densidad) { d.y.toDp().value }).coerceIn(arriba, abajo))
+                }
+            }
+            .size(60.dp)) {
+            Box(Modifier.fillMaxSize().shadow(6.dp, CircleShape).clip(CircleShape).background(Kls.Azul).clickable(onClick = onAbrir),
+                contentAlignment = Alignment.Center) {
+                Icon(Icons.AutoMirrored.Filled.Chat, "Chat con el gerente", tint = Kls.OroBrillo, modifier = Modifier.size(28.dp))
+            }
+            if (pensando) CircularProgressIndicator(Modifier.fillMaxSize(), color = Kls.OroBrillo, strokeWidth = 2.5.dp)
+            if (sinLeer > 0) Box(Modifier.align(Alignment.TopEnd).size(22.dp).clip(CircleShape).background(androidx.compose.ui.graphics.Color(0xFFD93025)),
+                contentAlignment = Alignment.Center) {
+                Text(if (sinLeer > 9) "9+" else sinLeer.toString(), color = androidx.compose.ui.graphics.Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+/** El lugar de la burbuja. Empieza por encima de los botones «Agregar» de las pantallas. */
+object PosicionBurbuja {
+    /** Distancia inicial al borde de abajo: barra de navegación (~80) + botón flotante (~72) + aire. */
+    val ABAJO = 168.dp
+    private var enMemoria: androidx.compose.ui.geometry.Offset? = null
+
+    fun leer(ctx: android.content.Context): androidx.compose.ui.geometry.Offset = enMemoria ?: run {
+        val p = ctx.getSharedPreferences("burbuja_chat", android.content.Context.MODE_PRIVATE)
+        androidx.compose.ui.geometry.Offset(p.getFloat("x", 0f), p.getFloat("y", 0f)).also { enMemoria = it }
+    }
+
+    fun guardar(ctx: android.content.Context, o: androidx.compose.ui.geometry.Offset) {
+        enMemoria = o
+        ctx.getSharedPreferences("burbuja_chat", android.content.Context.MODE_PRIVATE).edit()
+            .putFloat("x", o.x).putFloat("y", o.y).apply()
     }
 }
 

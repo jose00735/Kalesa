@@ -3,8 +3,10 @@
 
 mod config;
 mod descargas;
+mod envivo;
 mod estado;
 mod hw;
+mod celular;
 mod mudanza;
 mod nube;
 mod paquete;

@@ -44,6 +44,9 @@
             </intent-filter>
         </activity>
 
+        <!-- «Responder» en la notificación del gerente -->
+        <receiver android:name=".notify.RespuestaChat" android:exported="false" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="com.klsbeauty.app.fileprovider"

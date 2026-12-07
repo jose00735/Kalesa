@@ -23,12 +23,33 @@ class MainActivity : FragmentActivity() {
         )
         super.onCreate(savedInstanceState)
         val container = (application as KlsApp).container
+        abrirChatSiLoPide(intent)
+        // Para avisar como una app de mensajes cuando responde el gerente (Android 13+ pide permiso).
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7)
+        }
         setContent {
             KlsTheme {
                 AppRoot(container)
             }
         }
     }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        abrirChatSiLoPide(intent)
+    }
+
+    private fun abrirChatSiLoPide(i: android.content.Intent?) {
+        if (i?.getBooleanExtra(com.klsbeauty.app.notify.NotificacionChat.EXTRA_ABRIR, false) == true) {
+            i.removeExtra(com.klsbeauty.app.notify.NotificacionChat.EXTRA_ABRIR)
+            com.klsbeauty.app.ai.ChatEnCurso.pedirAbrir.value = true
+        }
+    }
+
+    override fun onStart() { super.onStart(); com.klsbeauty.app.ai.ChatEnCurso.appAlFrente.value = true }
+    override fun onStop() { com.klsbeauty.app.ai.ChatEnCurso.appAlFrente.value = false; super.onStop() }
 
     /** Prueba beta: en la demostración, volumen arriba, abajo, arriba en menos de 2 segundos. */
     private val teclas = ArrayDeque<Pair<Int, Long>>()

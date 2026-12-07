@@ -11,6 +11,7 @@ class KlsApp : Application() {
         super.onCreate()
         container = AppContainer(this)
         Notifications.createChannels(this)
+        com.klsbeauty.app.notify.NotificacionChat.crearCanal(this)
         Notifications.scheduleWork(this)
         com.klsbeauty.app.ai.GerenteWorker.programar(this)
     }

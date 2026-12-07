@@ -6,6 +6,7 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import java.net.HttpURLConnection
 import java.net.URL
@@ -177,11 +178,92 @@ class LocalProveedor(private val url: String, private val token: String) : Prove
         val cuerpo = cuerpoOpenAi(sistema, mensajes, herramientas, maxTokens).apply {
             add("chat_template_kwargs", JsonObject().apply { addProperty("enable_thinking", false) })
         }
+        // En el chat: la respuesta por partes, para ir mostrándola mientras se escribe.
+        kotlin.coroutines.coroutineContext[EnVivo]?.let { vivo -> return porPartes(cuerpo, vivo) }
         val (codigo, r) = postJson("${url.trimEnd('/')}/v1/chat/completions", cuerpo, mapOf("Authorization" to "Bearer $token"), 300_000)
         if (codigo == 401) throw IaError("La PC no reconoce este teléfono. Empareja otra vez en Ajustes → Inteligencia artificial.")
         if (codigo == 503) throw IaError("El modelo de la PC todavía está cargando. Intenta en un momento.")
         if (codigo !in 200..299) throw IaError("La PC respondió $codigo: ${mensajeError(r)}")
         return leerOpenAi(r) ?: throw IaError("Respuesta vacía de la PC")
+    }
+
+    /**
+     * Pide la respuesta en partes (SSE) y va avisando el texto acumulado. La espera es por
+     * parte y no por la respuesta entera: un modelo lento ya no corta por tiempo mientras escriba.
+     */
+    private suspend fun porPartes(cuerpo: JsonObject, vivo: EnVivo): Respuesta = withContext(Dispatchers.IO) {
+        cuerpo.addProperty("stream", true)
+        val c = (URL("${url.trimEnd('/')}/v1/chat/completions").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"; doOutput = true; connectTimeout = 15_000; readTimeout = 600_000
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            setRequestProperty("Accept", "text/event-stream")
+            setRequestProperty("Authorization", "Bearer $token")
+        }
+        try {
+            c.outputStream.use { it.write(cuerpo.toString().toByteArray()) }
+            val codigo = c.responseCode
+            if (codigo !in 200..299) {
+                val txt = c.errorStream?.bufferedReader()?.use { it.readText() } ?: "{}"
+                val r = runCatching { JsonParser.parseString(txt).asJsonObject }.getOrElse { JsonObject().apply { addProperty("error", txt.take(300)) } }
+                if (codigo == 401) throw IaError("La PC no reconoce este teléfono. Empareja otra vez en Ajustes → Inteligencia artificial.")
+                if (codigo == 503) throw IaError("El modelo de la PC todavía está cargando o se detuvo desde la estación. Intenta en un momento.")
+                throw IaError("La PC respondió $codigo: ${mensajeError(r)}")
+            }
+            val partes = LectorPartes()
+            c.inputStream.bufferedReader(Charsets.UTF_8).useLines { lineas ->
+                for (l in lineas) {
+                    ensureActive()
+                    if (partes.linea(l)) vivo.alEscribir(partes.visible())
+                }
+            }
+            partes.respuesta() ?: throw IaError("Respuesta vacía de la PC")
+        } catch (e: java.io.IOException) {
+            throw IaError("Se cortó la conexión con la PC: ${e.message ?: "sin detalles"}")
+        } finally { c.disconnect() }
+    }
+}
+
+/** Arma una respuesta OpenAI a partir de sus partes (`data: {...}`), con texto y herramientas. */
+internal class LectorPartes {
+    private val texto = StringBuilder()
+    private class Parcial(var id: String = "", val nombre: StringBuilder = StringBuilder(), val args: StringBuilder = StringBuilder())
+    private val llamadas = sortedMapOf<Int, Parcial>()
+    private var tokens = 0L
+    private var algo = false
+
+    /** true si cambió el texto visible. */
+    fun linea(l: String): Boolean {
+        val datos = l.trim().removePrefix("data:").trim().takeIf { l.trim().startsWith("data:") } ?: return false
+        if (datos.isEmpty() || datos == "[DONE]") return false
+        val o = runCatching { JsonParser.parseString(datos).asJsonObject }.getOrNull() ?: return false
+        o.get("error")?.let { throw IaError("La PC respondió con un error: ${mensajeError(o)}") }
+        o.getAsJsonObject("usage")?.let { u -> tokens = (u.get("prompt_tokens")?.asLong ?: 0) + (u.get("completion_tokens")?.asLong ?: 0) }
+        val d = o.getAsJsonArray("choices")?.firstOrNull()?.asJsonObject?.getAsJsonObject("delta") ?: return false
+        var cambio = false
+        d.get("content")?.takeIf { !it.isJsonNull }?.asString?.let { if (it.isNotEmpty()) { texto.append(it); cambio = true; algo = true } }
+        d.getAsJsonArray("tool_calls")?.forEach { t ->
+            val x = t.asJsonObject
+            val p = llamadas.getOrPut(x.get("index")?.asInt ?: 0) { Parcial() }
+            x.get("id")?.takeIf { !it.isJsonNull }?.asString?.let { p.id = it }
+            x.getAsJsonObject("function")?.let { f ->
+                f.get("name")?.takeIf { !it.isJsonNull }?.asString?.let { p.nombre.append(it) }
+                f.get("arguments")?.takeIf { !it.isJsonNull }?.asString?.let { p.args.append(it) }
+            }
+            algo = true
+        }
+        return cambio
+    }
+
+    /** El texto tal como se ve (sin el razonamiento entre <think>). */
+    fun visible(): String = texto.toString().replace(Regex("(?s)<think>.*?(</think>|$)"), "").trimStart()
+
+    fun respuesta(): Respuesta? {
+        if (!algo) return null
+        val ll = llamadas.entries.map { (i, p) ->
+            Llamada(p.id.ifBlank { "llamada_$i" }, p.nombre.toString(),
+                runCatching { JsonParser.parseString(p.args.toString().ifBlank { "{}" }).asJsonObject }.getOrElse { JsonObject() })
+        }
+        return Respuesta(visible().trim(), ll, tokens)
     }
 }
 

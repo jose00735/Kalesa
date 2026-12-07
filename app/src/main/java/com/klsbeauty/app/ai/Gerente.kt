@@ -296,7 +296,7 @@ class GerenteWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
         }
         lineas += nuevas.map { "• ${it.titulo}" }
         if (lineas.isEmpty()) return Result.success()
-        Notifications.post(applicationContext, 300, Notifications.CH_AVISOS, titulo, lineas.joinToString("\n"))
+        Notifications.post(applicationContext, 300, Notifications.CH_AVISOS, titulo, com.klsbeauty.app.ui.components.sinFormato(lineas.joinToString("\n")))
         return Result.success()
     }
 

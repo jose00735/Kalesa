@@ -2,7 +2,7 @@
 Unicode true
 !include "MUI2.nsh"
 !define APP "Kalesa IA Estacion"
-!define VERSION "1.3.0"
+!define VERSION "1.5.3"
 Name "Kalesa IA · Estación"
 OutFile "KalesaIA-Estacion-Instalador-${VERSION}.exe"
 InstallDir "$PROGRAMFILES64\Kalesa IA"

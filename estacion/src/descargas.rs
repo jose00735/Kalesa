@@ -23,9 +23,23 @@ pub const CATALOGO: &[Modelo] = &[
     Modelo {
         id: "equilibrado",
         nombre: "Equilibrado · Qwen 3.8 27B",
-        detalle: "El punto medio: bastante más listo que el Ligero y cabe entero en una GPU de 16 GB, sin ocupar la RAM (≈ 12 GB).",
+        detalle: "Más listo, pero en una GPU de 16 GB queda justo: con los pedidos largos del teléfono puede trabar el controlador de AMD (≈ 12 GB).",
         repo: "unsloth/Qwen3.8-27B-GGUF",
         cuantizaciones: &["UD-Q3_K_XL", "Q3_K_M"],
+    },
+    Modelo {
+        id: "medio",
+        nombre: "Medio · Qwen3 14B",
+        detalle: "Cabe entero en una GPU de 16 GB con margen: rápido y bueno con herramientas. Si Colomboracle ya lo tiene en esta PC, se comparte sin descargar (≈ 9 GB).",
+        repo: "unsloth/Qwen3-14B-GGUF",
+        cuantizaciones: &["Q4_K_M"],
+    },
+    Modelo {
+        id: "medio_mas",
+        nombre: "Medio+ · Qwen3 14B (más preciso)",
+        detalle: "El mismo modelo que Medio con más calidad (Q5_K_M): un poco más preciso con cifras y herramientas. Cabe en una GPU de 16 GB con 16k de contexto (≈ 10,5 GB, se descarga aparte).",
+        repo: "unsloth/Qwen3-14B-GGUF",
+        cuantizaciones: &["Q5_K_M"],
     },
     Modelo {
         id: "ligero",
@@ -200,21 +214,8 @@ fn bajar_una_vez(url: &str, destino: &Path, p: &Compartido, etiqueta: &str) -> R
 pub fn instalar_llama(p: &Compartido) -> Result<PathBuf, String> {
     if let Some(exe) = buscar_server(&carpeta_llama()) { return Ok(exe); }
     poner(p, |g| g.etiqueta = "Buscando llama.cpp…".into());
-    let rels: serde_json::Value = con_reintentos(p, "Buscando llama.cpp", || {
-        agente().get("https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=20")
-            .set("Accept", "application/vnd.github+json").call()
-            .map_err(|e| e.to_string())?.into_json::<serde_json::Value>().map_err(|e| e.to_string())
-    })?;
-    let asset = rels.as_array().into_iter().flatten()
-        .flat_map(|r| r["assets"].as_array().cloned().unwrap_or_default())
-        .find(|x| {
-            let n = x["name"].as_str().unwrap_or("");
-            n.starts_with("llama-") && n.contains("win-vulkan-x64") && n.ends_with(".zip")
-        })
-        .ok_or("No encontré la versión Vulkan de llama.cpp para Windows en las últimas publicaciones")?;
-    let url = asset["browser_download_url"].as_str().unwrap_or_default();
-    let sha = asset["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).map(str::to_lowercase);
-    let tamano = asset["size"].as_u64().unwrap_or(0);
+    let (url, tamano, sha) = buscar_llama(p)?;
+    let url = url.as_str();
     let zip = match sha {
         // GitHub publica el SHA-256 de cada archivo: descarga por pedazos y verificada.
         Some(sha) if tamano > 0 => {
@@ -228,7 +229,32 @@ pub fn instalar_llama(p: &Compartido) -> Result<PathBuf, String> {
             zip
         }
     };
-    let f = std::fs::File::open(&zip).map_err(|e| e.to_string())?;
+    desempacar_llama(&zip)
+}
+
+/// El .zip más reciente de llama.cpp para Windows con Vulkan: (url, tamaño, SHA-256 si GitHub lo publica).
+pub fn buscar_llama(p: &Compartido) -> Result<(String, u64, Option<String>), String> {
+    let rels: serde_json::Value = con_reintentos(p, "Buscando llama.cpp", || {
+        agente().get("https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=20")
+            .set("Accept", "application/vnd.github+json").call()
+            .map_err(|e| e.to_string())?.into_json::<serde_json::Value>().map_err(|e| e.to_string())
+    })?;
+    let asset = rels.as_array().into_iter().flatten()
+        .flat_map(|r| r["assets"].as_array().cloned().unwrap_or_default())
+        .find(|x| {
+            let n = x["name"].as_str().unwrap_or("");
+            n.starts_with("llama-") && n.contains("win-vulkan-x64") && n.ends_with(".zip")
+        })
+        .ok_or("No encontré la versión Vulkan de llama.cpp para Windows en las últimas publicaciones")?;
+    let url = asset["browser_download_url"].as_str().unwrap_or_default().to_string();
+    let sha = asset["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).map(str::to_lowercase);
+    let tamano = asset["size"].as_u64().unwrap_or(0);
+    Ok((url, tamano, sha))
+}
+
+/// Desempaca el .zip de llama.cpp en la carpeta del motor, lo borra y devuelve llama-server.
+pub fn desempacar_llama(zip: &Path) -> Result<PathBuf, String> {
+    let f = std::fs::File::open(zip).map_err(|e| e.to_string())?;
     let mut z = zip::ZipArchive::new(f).map_err(|e| e.to_string())?;
     for i in 0..z.len() {
         let mut e = z.by_index(i).map_err(|e| e.to_string())?;
@@ -239,7 +265,7 @@ pub fn instalar_llama(p: &Compartido) -> Result<PathBuf, String> {
         let mut o = std::fs::File::create(&out).map_err(|e| e.to_string())?;
         std::io::copy(&mut e, &mut o).map_err(|e| e.to_string())?;
     }
-    let _ = std::fs::remove_file(&zip);
+    let _ = std::fs::remove_file(zip);
     if let Ok(store) = kalesa_descargas::Store::open(carpeta_llama()) { let _ = store.remove("paquete"); }
     buscar_server(&carpeta_llama()).ok_or_else(|| "El paquete de llama.cpp no trae llama-server".into())
 }
@@ -292,6 +318,12 @@ pub fn carpeta_del_repo(repo: &str) -> PathBuf { carpeta_modelos().join(repo.rep
 /// descargador por pedazos ([kalesa_descargas]): 4 conexiones, velocidad visible, pausa y
 /// verificación al final. Si no, la descarga simple de siempre.
 pub fn bajar_modelo(repo: &str, cuants: &[&str], p: &Compartido) -> Result<PathBuf, String> {
+    // Llegó completo desde el celular: no hace falta preguntarle nada a internet.
+    if let Some(primera) = crate::celular::modelo_completo(repo, cuants) { return Ok(primera); }
+    // Colomboracle (la otra app de esta PC) ya tiene el mismo archivo: se comparte.
+    if let Some(cfg) = std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("Colomboracle").join("config").join("config.toml")) {
+        if let Some(r) = compartir_de_colomboracle(&cfg, repo, cuants, &carpeta_modelos(), p) { return r; }
+    }
     poner(p, |g| g.etiqueta = "Buscando el modelo en Hugging Face…".into());
     let con_firma = archivos_con_firma(repo, cuants)?;
     if con_firma.iter().all(|(_, t, sha)| sha.is_some() && *t > 0) {
@@ -321,6 +353,53 @@ pub fn bajar_modelo(repo: &str, cuants: &[&str], p: &Compartido) -> Result<PathB
         if primera.is_none() { primera = Some(destino); }
     }
     primera.ok_or_else(|| "Sin archivos".into())
+}
+
+/// ¿El archivo es de alguna de estas cuantizaciones? (vacío: cualquiera). «…-Q4_K_M.gguf» o «…-Q4_K_M-00001-of-…».
+pub fn es_cuant(nombre: &str, cuants: &[&str]) -> bool {
+    cuants.is_empty() || cuants.iter().any(|q| nombre.contains(&format!("-{q}.")) || nombre.contains(&format!("-{q}-")))
+}
+
+/// ¿El nombre dice que es de OTRA cuantización? (sin marca en el nombre, como un archivo que
+/// renombró el celular, no se descarta: se reconoce por su firma).
+pub fn otra_cuant(nombre: &str, cuants: &[&str]) -> bool {
+    let marcado = nombre.split(['-', '.', '_']).any(|t| t.len() >= 2 && (t.starts_with('Q') || t.starts_with("IQ")) && t[1..].chars().next().is_some_and(|c| c.is_ascii_digit() || c == 'Q'));
+    marcado && !es_cuant(nombre, cuants)
+}
+
+/// Modelos que Colomboracle descarga y verifica igual: (repo, archivo, tamaño, carpeta en Colomboracle).
+const DE_COLOMBORACLE: &[(&str, &str, u64, &str)] = &[
+    ("unsloth/Qwen3-14B-GGUF", "Qwen3-14B-Q4_K_M.gguf", 9_001_753_984, "qwen3-14b-q4km"),
+];
+
+/// Si Colomboracle tiene el archivo (según su `config.toml`), lo enlaza en la carpeta de la
+/// estación: mismo disco, sin ocupar espacio de nuevo y sin quitárselo a Colomboracle (cada
+/// app puede borrar el suyo sin afectar a la otra). En otro disco, lo copia.
+pub fn compartir_de_colomboracle(config: &Path, repo: &str, cuants: &[&str], modelos: &Path, p: &Compartido) -> Option<Result<PathBuf, String>> {
+    let (_, nombre, tamano, carpeta) = DE_COLOMBORACLE.iter().find(|(r, n, ..)| *r == repo && es_cuant(n, cuants))?;
+    let texto = std::fs::read_to_string(config).ok()?;
+    let dir = texto.lines().find_map(|l| {
+        let (k, v) = l.split_once('=')?;
+        (k.trim() == "models_dir").then(|| v.trim().trim_matches(['\'', '"']).to_string())
+    })?;
+    let origen = Path::new(&dir).join(carpeta).join(nombre);
+    if std::fs::metadata(&origen).map(|m| m.len()).ok()? != *tamano { return None; }
+    let destino = modelos.join(repo.replace('/', "__")).join(nombre);
+    if std::fs::metadata(&destino).is_ok_and(|m| m.len() == *tamano) { return Some(Ok(destino)); }
+    Some((|| {
+        std::fs::create_dir_all(destino.parent().unwrap()).map_err(|e| e.to_string())?;
+        let _ = std::fs::remove_file(&destino);
+        if std::fs::hard_link(&origen, &destino).is_ok() { return Ok(destino.clone()); }
+        poner(p, |g| { g.etiqueta = format!("Copiando {nombre} desde Colomboracle…"); g.hecho = 0; g.total = *tamano; });
+        let tmp = destino.with_extension("copiando");
+        std::fs::copy(&origen, &tmp).map_err(|e| format!("No se pudo copiar el modelo de Colomboracle: {e}"))?;
+        if std::fs::metadata(&tmp).map(|m| m.len()).unwrap_or(0) != *tamano {
+            let _ = std::fs::remove_file(&tmp);
+            return Err("La copia del modelo de Colomboracle quedó incompleta (¿falta espacio?).".into());
+        }
+        std::fs::rename(&tmp, &destino).map_err(|e| e.to_string())?;
+        Ok(destino.clone())
+    })())
 }
 
 /// Todas las partes de un modelo a partir de la primera (un solo archivo o «-00001-of-0000N»).
@@ -415,7 +494,6 @@ fn en_espanol(e: kalesa_descargas::Error) -> String {
 /// sin volver a bajarlos; un `.part` de la versión anterior se termina con la descarga simple.
 pub fn bajar_verificado(raiz: &Path, id: &str, nombre: &str, archivos: &[Archivo], p: &Compartido, etiqueta: &str) -> Result<(), String> {
     use kalesa_descargas::download::{Downloader, Event};
-    use kalesa_descargas::store::{InstalledFile, InstalledModel};
     use kalesa_descargas::{DownloadSettings, FileSpec, ModelSpec, Store};
 
     let store = Store::open(raiz).map_err(en_espanol)?;
@@ -429,17 +507,7 @@ pub fn bajar_verificado(raiz: &Path, id: &str, nombre: &str, archivos: &[Archivo
         }
     }
     let faltan: Vec<&Archivo> = archivos.iter().filter(|a| !completo(a)).collect();
-    let registro = |store: &Store| {
-        store.register(InstalledModel {
-            id: id.into(),
-            name: nombre.into(),
-            role: String::new(),
-            license: String::new(),
-            files: archivos.iter().map(|a| InstalledFile { name: a.nombre.clone(), size: a.tamano, sha256: a.sha256.clone() }).collect(),
-            source: "download".into(),
-            installed_at: kalesa_descargas::store::now_rfc3339(),
-        })
-    };
+    let registro = |store: &Store| registrar(store, id, nombre, archivos, "download");
     if faltan.is_empty() {
         registro(&store).map_err(en_espanol)?;
         return Ok(());
@@ -507,4 +575,18 @@ pub fn bajar_verificado(raiz: &Path, id: &str, nombre: &str, archivos: &[Archivo
     // download_model registró solo lo que faltaba: se registra el modelo completo.
     registro(&store).map_err(en_espanol)?;
     Ok(())
+}
+
+/// Anota el modelo completo en el registro de la carpeta (con el SHA-256 de cada archivo).
+pub fn registrar(store: &kalesa_descargas::Store, id: &str, nombre: &str, archivos: &[Archivo], origen: &str) -> Result<(), kalesa_descargas::Error> {
+    use kalesa_descargas::store::{InstalledFile, InstalledModel};
+    store.register(InstalledModel {
+        id: id.into(),
+        name: nombre.into(),
+        role: String::new(),
+        license: String::new(),
+        files: archivos.iter().map(|a| InstalledFile { name: a.nombre.clone(), size: a.tamano, sha256: a.sha256.clone() }).collect(),
+        source: origen.into(),
+        installed_at: kalesa_descargas::store::now_rfc3339(),
+    })
 }

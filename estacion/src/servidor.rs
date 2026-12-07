@@ -32,12 +32,17 @@ pub fn argumentos(modelo: &Path, cfg: &Config, nucleos: usize, moe: bool, n_cpu_
         "-m".into(), modelo.display().to_string(),
         "--host".into(), "127.0.0.1".into(), "--port".into(), PUERTO_LLAMA.to_string(),
         "-ngl".into(), capas_gpu.map(|n| n.to_string()).unwrap_or_else(|| "999".into()),
-        "-c".into(), cfg.contexto.to_string(),
-        "-np".into(), "2".into(),
+        // Una sola conversación a la vez: la memoria de contexto no se reparte en dos (la mitad
+        // de caché en la GPU) y cada pedido cae donde quedó el anterior, así llama-server
+        // reutiliza lo ya leído (instrucciones y herramientas) en vez de leerlo otra vez.
+        // `contexto` era el total para dos; cada conversación conserva el mismo tamaño.
+        "-c".into(), (cfg.contexto / 2).max(8192).to_string(),
+        "-np".into(), "1".into(),
         "-fa".into(), "on".into(),
         "-ctk".into(), "q8_0".into(), "-ctv".into(), "q8_0".into(),
         "-t".into(), nucleos.to_string(),
-        "-b".into(), "2048".into(), "-ub".into(), "512".into(),
+        // Lotes de 512: búferes de cálculo más pequeños en la GPU (lo que hacía rebasar los 16 GB).
+        "-b".into(), "512".into(), "-ub".into(), "512".into(),
         "--jinja".into(),
     ];
     if moe && n_cpu_moe > 0 { a.push("--n-cpu-moe".into()); a.push(n_cpu_moe.to_string()); }

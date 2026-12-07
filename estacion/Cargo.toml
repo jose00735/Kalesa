@@ -1,6 +1,6 @@
 [package]
 name = "kalesa-estacion"
-version = "1.3.0"
+version = "1.5.3"
 edition = "2024"
 
 [dependencies]
@@ -20,6 +20,8 @@ tiny_http = "0.12"
 ureq = { version = "2", features = ["json"] }
 url = "2.5.9"
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
+qrcode = { version = "0.15.0", default-features = false }
+time = { version = "0.3", features = ["local-offset", "formatting", "macros"] }
 
 [build-dependencies]
 winresource = "0.1"

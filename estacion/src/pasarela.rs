@@ -8,9 +8,9 @@ use tiny_http::{Header, Method, Request, Response, Server};
 
 pub const SERVICIO: &str = "_kalesa-ia._tcp.local.";
 
-fn json(code: u16, v: serde_json::Value) -> Response<std::io::Cursor<Vec<u8>>> {
+fn json(code: u16, v: serde_json::Value) -> crate::envivo::Respuesta {
     Response::from_data(v.to_string().into_bytes()).with_status_code(code)
-        .with_header(Header::from_bytes("Content-Type", "application/json; charset=utf-8").unwrap())
+        .with_header(Header::from_bytes("Content-Type", "application/json; charset=utf-8").unwrap()).boxed()
 }
 
 /// Devuelve false si el puerto ya está ocupado (otra copia de la estación abierta).
@@ -28,7 +28,7 @@ pub fn arrancar(est: Arc<Mutex<Estado>>, despertar: impl Fn() + Send + Sync + 's
     true
 }
 
-fn atender(mut req: Request, est: Arc<Mutex<Estado>>, despertar: Arc<impl Fn() + Send + Sync>, fallos: Arc<Mutex<(u32, Instant)>>) {
+fn atender(mut req: Request, est: Arc<Mutex<Estado>>, despertar: Arc<impl Fn() + Send + Sync + 'static>, fallos: Arc<Mutex<(u32, Instant)>>) {
     let ruta = req.url().split('?').next().unwrap_or("").to_string();
     let local = req.remote_addr().map(|a| a.ip().is_loopback()).unwrap_or(false);
     let mut cuerpo = Vec::new();
@@ -73,7 +73,13 @@ fn atender(mut req: Request, est: Arc<Mutex<Estado>>, despertar: Arc<impl Fn() +
             else if !est.lock().unwrap().listo() { json(503, serde_json::json!({"error": "El modelo todavía no está listo en la PC"})) }
             else {
                 est.lock().unwrap().peticiones += 1;
-                reenviar(m.clone(), r, cuerpo)
+                if *m == Method::Post && r == "/v1/chat/completions" {
+                    // Por partes, para ver en la ventana lo que el modelo va escribiendo.
+                    let d = despertar.clone();
+                    crate::envivo::chat(&cuerpo, "Teléfono", est.clone(), Arc::new(move || d()))
+                } else {
+                    reenviar(m.clone(), r, cuerpo)
+                }
             }
         }
         _ => json(404, serde_json::json!({"error": "No encontrado"})),
@@ -81,7 +87,7 @@ fn atender(mut req: Request, est: Arc<Mutex<Estado>>, despertar: Arc<impl Fn() +
     let _ = req.respond(respuesta);
 }
 
-fn reenviar(m: Method, ruta: &str, cuerpo: Vec<u8>) -> Response<std::io::Cursor<Vec<u8>>> {
+fn reenviar(m: Method, ruta: &str, cuerpo: Vec<u8>) -> crate::envivo::Respuesta {
     let url = format!("http://127.0.0.1:{PUERTO_LLAMA}{ruta}");
     let peticion = ureq::request(m.as_str(), &url).timeout(Duration::from_secs(600)).set("Content-Type", "application/json");
     let r = if cuerpo.is_empty() { peticion.call() } else { peticion.send_bytes(&cuerpo) };
@@ -93,7 +99,7 @@ fn reenviar(m: Method, ruta: &str, cuerpo: Vec<u8>) -> Response<std::io::Cursor<
     let mut datos = Vec::new();
     let _ = resp.into_reader().take(64 << 20).read_to_end(&mut datos);
     Response::from_data(datos).with_status_code(codigo)
-        .with_header(Header::from_bytes("Content-Type", "application/json; charset=utf-8").unwrap())
+        .with_header(Header::from_bytes("Content-Type", "application/json; charset=utf-8").unwrap()).boxed()
 }
 
 /// Anuncia la estación por mDNS para que el teléfono la encuentre solo.

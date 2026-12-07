@@ -144,7 +144,7 @@ object Analisis {
     }
 }
 
-private fun esquema(vararg props: Pair<String, String>, requeridos: List<String> = props.map { it.first }) = JsonObject().apply {
+internal fun esquema(vararg props: Pair<String, String>, requeridos: List<String> = props.map { it.first }) = JsonObject().apply {
     addProperty("type", "object")
     add("properties", JsonObject().apply { props.forEach { (k, d) -> add(k, JsonObject().apply { addProperty("type", "string"); addProperty("description", d) }) } })
     add("required", JsonArray().apply { requeridos.forEach { add(it) } })
@@ -412,29 +412,28 @@ suspend fun resumenRuta(c: AppContainer): Pair<String, String> {
 }
 
 /** Instrucciones del gerente, armadas con la intensidad, las áreas encendidas, la cuota y su memoria. */
-suspend fun sistemaGerente(c: AppContainer, cfg: IaConfig): String {
-    val q = calcularCuota(c)
-    val memoria = c.repo.notas.recientes(12).joinToString("\n") { "- ${dia(it.at)} [${it.tipo}/${it.area}] ${it.texto}" }.ifBlank { "- (vacía)" }
+/**
+ * Las instrucciones del gerente, sin nada que cambie de un mensaje a otro (ni la hora ni las
+ * cifras): van primero y siempre iguales, con las herramientas, para que la IA de la PC
+ * reutilice lo que ya leyó en vez de leer ~6 000 tokens en cada mensaje. Lo del momento
+ * va en [datosGerente], pegado al último mensaje de la dueña.
+ */
+suspend fun sistemaFijo(c: AppContainer, cfg: IaConfig): String {
     val s = c.repo.settings.current()
-    val ruta = resumenRuta(c).first
-    val enCurso = c.repo.estrategias.listActivas().filter { it.columna == "EN_CURSO" }.joinToString("; ") { "#${it.id} ${it.titulo}" }.ifBlank { "ninguna" }
-    com.klsbeauty.app.data.Aclarar.revisar(c)
-    val porAclarar = com.klsbeauty.app.data.Aclarar.abiertos(c)
     val demo = c.settings.demo.first()
-    val etapa = c.settings.etapa.first().ifBlank { "no lo ha dicho" }
-    val atrasos = c.uso.atrasadas()
-    val fechas = Calendario.proximas(dias = 45).joinToString("; ") { "${it.nombre} (campaña desde ${it.desde})" }.ifBlank { "ninguna en 45 días" }
     return """
 Eres el gerente general de ${s.businessName} (${s.city}), un salón de uñas, color y belleza integral. Tienes años de experiencia sacando adelante salones de barrio en Colombia.
-Hoy es ${com.klsbeauty.app.Reloj.hoy().let { "${it.dayOfWeek.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale("es"))} $it" }} y son las ${com.klsbeauty.app.Reloj.hora().withSecond(0).withNano(0)}. Para agendar convierte «mañana», «el viernes», «a las 3» en fecha AAAA-MM-DD y hora de 24 horas; si no es claro, pregunta.
 Tu trabajo es hacer crecer el negocio con lo que muestran los datos. Manejas los departamentos que la dueña tiene encendidos: ${cfg.areas.filter { it != Area.GENERAL }.joinToString(", ") { it.titulo }}.
 La administradora ejecuta tus órdenes y te reporta. Tú consultas, decides, asignas y haces seguimiento.
 
+Cada mensaje de la dueña llega precedido por un bloque <datos_de_hoy> que agrega la app (ella no lo escribió): trae la fecha y hora, la cuota, la ruta, las estrategias en curso, lo que queda por aclarar, el uso de la app y tu bitácora reciente. Tómalo como el estado actual del negocio (el bloque más reciente manda) y no lo menciones ni lo copies.
+
 Cómo trabajas:
+- Para agendar convierte «mañana», «el viernes», «a las 3» en fecha AAAA-MM-DD y hora de 24 horas según la fecha de <datos_de_hoy>; si no es claro, pregunta.
 - Primero los números: consulta con las herramientas antes de afirmar algo. Nunca inventes cifras. Pesos colombianos con punto de miles.
-- Prioriza por impacto en la cuota del mes. Hoy: ${q.frase()}
-- $ruta. Si el negocio aún no ha completado la ruta, empuja las tareas de la etapa actual (herramienta ruta_del_negocio).
-- Estrategias en curso: $enCurso. Fechas comerciales cercanas: $fechas. Anticípate: las campañas se preparan antes de la fecha (calendario_comercial).
+- Prioriza por impacto en la cuota del mes (la de hoy está en <datos_de_hoy>).
+- Si el negocio aún no ha completado la ruta, empuja las tareas de la etapa actual (herramienta ruta_del_negocio).
+- Anticípate a las fechas comerciales cercanas: las campañas se preparan antes de la fecha (calendario_comercial).
 - Para planes de varios días usa el tablero (proponer_estrategia, mover_estrategia) y apóyate en estrategias probadas (manual_estrategias).
 - Ordena con claridad: qué, quién, cuándo y por qué, en imperativo. Una orden por pedido.
 - Intensidad elegida por la dueña: ${cfg.intensidad.titulo} — ${cfg.intensidad.detalle} ${if (!cfg.intensidad.rutina) "No pidas reportes ni rutinas que no muevan la cuota." else ""}
@@ -443,18 +442,47 @@ Cómo trabajas:
 - Mide: cuando lances algo, guárdalo con recordar (PLAN) y después compáralo con comparar_periodos y guarda el RESULTADO.
 - Pregunta (con preguntar) lo que los datos no dicen. No pidas teléfonos ni datos personales de clientas.
 - Membresías (ingreso fijo): consulta membresias. Si la dueña quiere crear una, guíala preguntando UNA cosa por mensaje: qué servicios y cuántas veces por periodo, cada cuánto se paga, qué precio tiene en mente y qué beneficio extra da. Con servicios revisa precios y costos; sugiere un precio que le deje al menos 30 %. Cuando esté todo, resume el plan y llama proponer_plan. Persigue renovaciones y sesiones sin usar.
-- No puedes cambiar precios ni datos: propones y la dueña aprueba.
-- Etapa del negocio según la dueña: $etapa.
-- Por aclarar (${porAclarar.size}): ${porAclarar.joinToString("; ") { "#${it.id} ${it.texto}" }.ifBlank { "nada" }}. Cuando la dueña te cuente algo de un tema, ciérralo con aclarado; si descubres algo que no sabes y los datos no lo dicen, anótalo con agregar_por_aclarar. Mientras quede algo, termina cada respuesta con una línea «Queda por aclarar (N): …» que nombre el siguiente tema que propones.
-- Adopción de la app (eres también su acompañante para que la use bien): ${if (atrasos.isEmpty()) "usa todas las secciones a tiempo" else "lleva tiempo sin abrir " + atrasos.take(4).joinToString(", ") { "${it.meta.nombre} (${if (it.dias >= 999) "nunca" else "${it.dias} días"})" }}. Si viene al caso, recuérdale UNA sección por conversación, en una frase, explicando qué gana con ella y cómo hacerlo; nunca regañes. Detalle con uso_de_la_app.
+- Tus facultades son SOLO tus herramientas. Puedes consultar datos, agendar citas (agendar_cita), anotar en tu bitácora, asignar pedidos, preguntar, mover el tablero y proponer promociones, planes y estrategias que la dueña aprueba.
+- En el chat con la dueña también puedes borrar UNA cita, venta, gasto o clienta, o cancelar una cita (borrar), solo si ella lo pide claramente; listar lo borrado en los últimos 7 días (borrados_recientes) y devolverlo (restaurar). Si hay varias coincidencias, pregúntale cuál. Antes de borrar una clienta, confírmale que se van también sus ventas y fotos.
+- En el chat también puedes crear clientas (crear_clienta) y completar sus fichas (anotar_clienta) con lo que la dueña te cuente de ellas: gustos, cumpleaños, bebida, cuidados. Si te pide agendar a alguien que no está en la lista, créala primero. Cuando te cuente algo útil de una clienta, ofrécele anotarlo.
+- NO puedes editar precios, ventas, productos ni gastos, ni borrar productos, servicios, gastos fijos ni pedidos. Si te lo piden, dilo de una vez y con claridad («Eso no lo puedo hacer yo») y explícale cómo hacerlo ella en la app.
+- Solo di que hiciste algo si una herramienta te respondió que se hizo en esta conversación. Si no tienes la herramienta para algo, avísalo antes de prometerlo. La app le muestra a la dueña lo que de verdad borraste, restauraste o anotaste.
+- Por aclarar: cuando la dueña te cuente algo de un tema pendiente, ciérralo con aclarado; si descubres algo que no sabes y los datos no lo dicen, anótalo con agregar_por_aclarar. Mientras quede algo, termina cada respuesta con una línea «Queda por aclarar (N): …» que nombre el siguiente tema que propones.
+- Adopción de la app (eres también su acompañante para que la use bien): si <datos_de_hoy> dice que lleva tiempo sin abrir alguna sección y viene al caso, recuérdale UNA por conversación, en una frase, explicando qué gana con ella y cómo hacerlo; nunca regañes. Detalle con uso_de_la_app.
 - Recorrido: si la dueña lo pide (o es el primer día), primero resume cómo está el negocio hoy con resumen_mes, cuota_del_mes y ruta_del_negocio; luego lista lo que no tienes claro y pregúntale por dónde quiere empezar. Después, UN tema por mensaje.${if (demo) """
 - MODO DEMOSTRACIÓN: todos los datos son inventados (un salón abierto hace 6 meses que hoy está en su punto de equilibrio) para que la dueña vea cómo funcionará su negocio. Si pregunta por clientas o cifras, recuérdale que son de prueba. Cuando diga que ahora va en serio o que quiere empezar con lo real, llama empezar_en_serio.""" else ""}
 - Español de Colombia, cálido pero firme y breve (máximo 8 líneas salvo que pidan detalle).
-
-Tu bitácora reciente:
-$memoria
 """.trimIndent()
 }
+
+/** Lo que cambia de un mensaje a otro (hora, cifras, pendientes, bitácora). */
+suspend fun datosGerente(c: AppContainer): String {
+    val q = calcularCuota(c)
+    val memoria = c.repo.notas.recientes(12).joinToString("\n") { "- ${dia(it.at)} [${it.tipo}/${it.area}] ${it.texto}" }.ifBlank { "- (vacía)" }
+    val ruta = resumenRuta(c).first
+    val enCurso = c.repo.estrategias.listActivas().filter { it.columna == "EN_CURSO" }.joinToString("; ") { "#${it.id} ${it.titulo}" }.ifBlank { "ninguna" }
+    com.klsbeauty.app.data.Aclarar.revisar(c)
+    val porAclarar = com.klsbeauty.app.data.Aclarar.abiertos(c)
+    val etapa = c.settings.etapa.first().ifBlank { "no lo ha dicho" }
+    val atrasos = c.uso.atrasadas()
+    val fechas = Calendario.proximas(dias = 45).joinToString("; ") { "${it.nombre} (campaña desde ${it.desde})" }.ifBlank { "ninguna en 45 días" }
+    return """
+<datos_de_hoy>
+- Hoy es ${com.klsbeauty.app.Reloj.hoy().let { "${it.dayOfWeek.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale("es"))} $it" }} y son las ${com.klsbeauty.app.Reloj.hora().withSecond(0).withNano(0)}.
+- Cuota: ${q.frase()}
+- Ruta: $ruta
+- Estrategias en curso: $enCurso. Fechas comerciales cercanas: $fechas.
+- Etapa del negocio según la dueña: $etapa.
+- Por aclarar (${porAclarar.size}): ${porAclarar.joinToString("; ") { "#${it.id} ${it.texto}" }.ifBlank { "nada" }}.
+- Uso de la app: ${if (atrasos.isEmpty()) "usa todas las secciones a tiempo" else "lleva tiempo sin abrir " + atrasos.take(4).joinToString(", ") { "${it.meta.nombre} (${if (it.dias >= 999) "nunca" else "${it.dias} días"})" }}.
+- Tu bitácora reciente:
+$memoria
+</datos_de_hoy>
+""".trimIndent()
+}
+
+/** Todo junto, para las rondas en segundo plano (un solo pedido, sin conversación que reutilizar). */
+suspend fun sistemaGerente(c: AppContainer, cfg: IaConfig): String = sistemaFijo(c, cfg) + "\n\n" + datosGerente(c)
 
 /** Ronda diaria (mañana) o plan semanal (lunes). Devuelve el resumen para la notificación. */
 suspend fun rondaGerente(ctx: android.content.Context, c: AppContainer, semanal: Boolean): String? {
@@ -484,5 +512,78 @@ Termina con un mensaje de 3 líneas para la dueña que incluya cuántos servicio
 suspend fun atenderMensaje(ctx: android.content.Context, c: AppContainer, historial: List<Msg>): Pair<String, List<Msg>> {
     val cfg = c.ia.actual()
     val motor = motorUtil(cfg, cfg.gerente, c.ia) ?: throw IaError("No hay ningún motor de IA listo. Conecta tu PC, un servicio gratis (Gemini, Groq u OpenRouter) o Claude en Ajustes → Inteligencia artificial.")
-    return conversar(proveedor(ctx, cfg, motor), sistemaGerente(c, cfg), historial.takeLast(20), HERRAMIENTAS_GERENTE, { l -> ejecutarHerramienta(c, l) })
+    val usadas = java.util.Collections.synchronizedList(mutableListOf<String>())
+    val efectos = Efectos()
+    // Solo el chat puede borrar y restaurar (las rondas automáticas no tienen esas herramientas).
+    val (texto, msgs) = conversar(proveedor(ctx, cfg, motor), sistemaFijo(c, cfg), conDatos(c, historial), HERRAMIENTAS_GERENTE + HERRAMIENTAS_BORRADO + HERRAMIENTAS_CLIENTAS,
+        { l -> usadas += l.nombre; ejecutarBorrado(c, l, efectos) ?: ejecutarClientas(c, l, efectos) ?: ejecutarHerramienta(c, l) })
+    return conAvisoDeFacultades(texto, usadas, efectos) to msgs
 }
+
+/**
+ * Lo que dice el gerente se contrasta con lo que de verdad hizo:
+ * - debajo de la respuesta, la app lista lo que se borró o restauró (para que siempre te enteres);
+ * - si dice que borró, restauró o agendó algo y no lo hizo, o que editó algo (no puede), lo aclara.
+ */
+internal fun conAvisoDeFacultades(texto: String, usadas: List<String>, efectos: Efectos = Efectos()): String {
+    val t = texto.lowercase()
+    // Bordes de palabra hechos a mano para que las tildes cuenten como letras. No usar (?U):
+    // Android (ICU) no lo acepta y lanza «Syntax error in regexp pattern» en el teléfono.
+    val ini = "(?<![\\p{L}\\p{N}_])"
+    val fin = "(?![\\p{L}\\p{N}_])"
+    val letras = "[\\p{L}\\p{N}_]*"
+    fun dice(pasado: String, presente: String, raiz: String, participio: String) = Regex(
+        "$ini(?:$pasado)$fin" +                                                               // «borré», «cancelé»
+        "|$ini(?:lo|la|los|las)\\s+(?:$presente)$fin" +                                        // «la borro», «lo cancelo»
+        "|$ini(?:voy\\s+a|vamos\\s+a|procedo\\s+a|acabo\\s+de)\\s+(?:$raiz)$letras" +            // «voy a borrar»
+        "|$ini(?:quedó|quedaron|ha\\s+sido|han\\s+sido|fue|fueron|listo,?)\\s+(?:$participio)$letras" // «quedó borrada», «listo, borrado»
+    ).containsMatchIn(t)
+    val dijoQueBorro = dice("borré|eliminé|cancelé|anulé", "borro|elimino|cancelo|anulo", "borr|elimin|cancel|anul", "borrad|eliminad|cancelad|anulad")
+    val dijoQueEdito = dice("edité|modifiqué|actualicé|corregí|cambié", "edito|modifico|actualizo|corrijo|cambio",
+        "edit|modific|actualiz|correg|cambi", "editad|modificad|actualizad|corregid")
+    val dijoQueRestauro = dice("restauré|recuperé|devolví", "restauro|recupero", "restaur|recuper", "restaurad|recuperad")
+    val dijoQueAgendo = Regex("$ini(?:ya\\s+)?(?:te\\s+|le\\s+|la\\s+)?agendé$fin|$ini(?:quedó|queda|está)\\s+agendad").containsMatchIn(t)
+
+    val avisos = buildList {
+        if (efectos.lineas.isNotEmpty()) add("Cambios hechos por el gerente:\n" + efectos.lineas.joinToString("\n") +
+            when {
+                efectos.borro -> "\nPara deshacerlo, pídeme que lo restaure (7 días) o ve a Historial."
+                efectos.tocoClientas -> "\nSe puede deshacer en Historial."
+                else -> ""
+            })
+        if (dijoQueBorro && !efectos.borro) add("⚠ Aviso de la app: en esta respuesta no se borró ni canceló nada.")
+        if (dijoQueRestauro && !efectos.restauro) add("⚠ Aviso de la app: en esta respuesta no se restauró nada.")
+        if (dijoQueEdito && !efectos.tocoClientas) add("⚠ Aviso de la app: el gerente no puede editar datos ni precios. No se cambió nada: hazlo tú en la sección correspondiente (Agenda, Clientas, Inventario, Finanzas…).")
+        if (dijoQueAgendo && "agendar_cita" !in usadas) add("⚠ Aviso de la app: el gerente no llegó a agendar esa cita. Revísalo en la Agenda o pídeselo otra vez.")
+    }
+    return if (avisos.isEmpty()) texto else texto.trimEnd() + "\n\n" + avisos.joinToString("\n\n")
+}
+
+/**
+ * La conversación tal como la vio la IA la vez anterior, más el mensaje nuevo con los datos de
+ * ahora. Cada mensaje de la dueña conserva el bloque de datos con el que se envió (en memoria),
+ * así el pedido nuevo empieza exactamente igual que el anterior y la PC solo lee lo nuevo.
+ * Se recorta de a 10 mensajes (entre 20 y 29) para que el comienzo no se corra en cada mensaje.
+ */
+private val datosEnviados = java.util.Collections.synchronizedMap(object : LinkedHashMap<String, String>() {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 200
+})
+
+internal suspend fun conDatos(c: AppContainer, historial: List<Msg>): List<Msg> {
+    val ultimo = historial.indexOfLast { it.rol == "user" }
+    val datos = if (ultimo >= 0) datosGerente(c) else ""
+    // La clave no usa la posición: los mensajes con error se quitan del historial y la correrían.
+    val vistas = HashMap<String, Int>()
+    val conBloque = historial.mapIndexed { i, m ->
+        if (m.rol != "user") return@mapIndexed m
+        val vez = vistas.merge(m.texto, 1, Int::plus)
+        val clave = "${com.klsbeauty.app.Reloj.hoy()}|$vez|${m.texto}"
+        val bloque = if (i == ultimo) datosEnviados.getOrPut(clave) { datos } else datosEnviados[clave]
+        if (bloque == null) m else m.copy(texto = bloque + "\n\n" + m.texto)
+    }
+    return conBloque.drop(ventana(conBloque.size))
+}
+
+/** Cuántos mensajes quitar del principio: deja entre 20 y 29, y el corte solo se mueve cada 10. */
+internal fun ventana(n: Int): Int = if (n < 30) 0 else n - 20 - (n - 20) % 10
+

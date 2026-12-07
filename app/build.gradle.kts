@@ -15,12 +15,12 @@ android {
         applicationId = "com.klsbeauty.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 17
-        versionName = "1.12.2"
+        versionCode = 22
+        versionName = "1.13.4"
     }
 
-    // Llave de producción: vive FUERA del repo (keystore.properties en la raíz del proyecto o en ~/.kalesa/).
-    // Sin ella no se puede publicar una actualización que instale encima de la anterior: guárdala con copia.
+    // Llave de producciÃ³n: vive FUERA del repo (keystore.properties en la raÃ­z del proyecto o en ~/.kalesa/).
+    // Sin ella no se puede publicar una actualizaciÃ³n que instale encima de la anterior: guÃ¡rdala con copia.
     val firma = listOf(rootProject.file("keystore.properties"), File(System.getProperty("user.home"), ".kalesa/keystore.properties"))
         .firstOrNull { it.exists() }?.let { f -> Properties().apply { f.inputStream().use { load(it) } } }
     signingConfigs {
@@ -85,7 +85,7 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
 
-// El APK de producción sale como Kalesa-<versión>.apk
+// El APK de producciÃ³n sale como Kalesa-<versiÃ³n>.apk
 androidComponents {
     onVariants(selector().withBuildType("release")) { v ->
         v.outputs.forEach { o ->

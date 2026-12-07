@@ -4,6 +4,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.google.gson.JsonObject
 import com.klsbeauty.app.AppContainer
 import com.klsbeauty.app.data.db.*
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Before
@@ -30,6 +31,109 @@ class GerenteTest {
 
     private fun llamar(nombre: String, vararg a: Pair<String, String>) = runBlocking {
         ejecutarHerramienta(c, Llamada("x", nombre, JsonObject().apply { a.forEach { (k, v) -> addProperty(k, v) } }))
+    }
+
+    /** Lo que se le manda a la IA empieza igual de un mensaje a otro: así la PC reutiliza lo leído. */
+    @Test fun elPedidoNuevoEmpiezaIgualQueElAnterior() = runBlocking {
+        val cfg = c.ia.actual()
+        com.klsbeauty.app.Reloj.ir(java.time.LocalDateTime.of(2026, 12, 7, 9, 0))
+        try {
+            val fijo1 = sistemaFijo(c, cfg)
+            val primero = conDatos(c, listOf(Msg("user", "Hola")))
+            assertTrue(primero[0].texto.startsWith("<datos_de_hoy>") && primero[0].texto.endsWith("\n\nHola"))
+            assertTrue(primero[0].texto.contains("son las 09:00"))
+            // Una hora después: las instrucciones fijas no cambian y el mensaje viejo conserva sus datos.
+            com.klsbeauty.app.Reloj.ir(java.time.LocalDateTime.of(2026, 12, 7, 10, 0))
+            assertEquals(fijo1, sistemaFijo(c, cfg))
+            assertFalse(fijo1.contains("son las"))
+            val segundo = conDatos(c, listOf(Msg("user", "Hola"), Msg("assistant", "¡Hola!"), Msg("user", "¿Cómo vamos?")))
+            assertEquals(primero[0], segundo[0])
+            assertTrue(segundo[2].texto.contains("son las 10:00") && segundo[2].texto.endsWith("¿Cómo vamos?"))
+            // Un «Hola» repetido más tarde lleva sus propios datos.
+            val tercero = conDatos(c, segundo.map { it.copy(texto = it.texto.substringAfterLast("\n\n")) } + Msg("assistant", "x") + Msg("user", "Hola"))
+            assertEquals(primero[0], tercero[0])
+            assertTrue(tercero.last().texto.contains("son las 10:00"))
+        } finally { com.klsbeauty.app.Reloj.real() }
+    }
+
+    /** Si dice que borró o editó algo (no tiene cómo), la app lo aclara; lo normal pasa igual. */
+    @Test fun avisaCuandoDiceQueHizoAlgoQueNoPuede() {
+        val aviso = "⚠ Aviso de la app"
+        listOf("Listo, borré la cita de Ana.", "Ya la cancelo.", "Voy a eliminar ese gasto.", "La venta quedó eliminada.", "Listo, borrado.", "Le cambié el precio.")
+            .forEach { assertTrue(it, conAvisoDeFacultades(it, emptyList()).contains(aviso)) }
+        listOf("Eso no lo puedo hacer yo: bórrala en Agenda.", "Puedes cancelar la cita desde Agenda.", "El cambio de precio lo apruebas tú.", "Vamos 5 * 3 servicios.")
+            .forEach { assertEquals(it, conAvisoDeFacultades(it, emptyList())) }
+        assertTrue(conAvisoDeFacultades("Te agendé a Ana el viernes.", emptyList()).contains("no llegó a agendar"))
+        assertEquals("Te agendé a Ana el viernes.", conAvisoDeFacultades("Te agendé a Ana el viernes.", listOf("agendar_cita")))
+        // Si de verdad borró, no hay advertencia, pero sí la lista de lo que se borró.
+        val e = Efectos().apply { lineas += "${Efectos.BORRADO} cita de Ana" }
+        val r = conAvisoDeFacultades("Listo, borré la cita de Ana.", listOf("borrar"), e)
+        assertFalse(r, r.contains(aviso))
+        assertTrue(r, r.contains("Cambios hechos por el gerente:\n🗑 Borrado: cita de Ana") && r.contains("restaure"))
+    }
+
+    /** Crear clientas sin duplicarlas y completar sus fichas desde el chat, con constancia en el historial. */
+    @Test fun creaYAnotaClientas() = runBlocking {
+        val ef = Efectos()
+        fun h(n: String, vararg a: Pair<String, String>) = runBlocking { ejecutarClientas(c, Llamada("x", n, JsonObject().apply { a.forEach { (k, v) -> addProperty(k, v) } }), ef)!! }
+        assertTrue(h("crear_clienta", "nombre" to "Valentina  Ríos", "bebida" to "tinto").startsWith("Clienta #"))
+        val v = c.repo.clients.list().single { it.name == "Valentina Ríos" }
+        assertEquals("tinto", v.drink)
+        // Con nombre parecido pregunta antes de duplicar.
+        assertTrue(h("crear_clienta", "nombre" to "valentina rios").startsWith("Ya hay clientas"))
+        assertTrue(h("crear_clienta", "nombre" to "Valentina Ríos", "aunque_exista" to "si").startsWith("Clienta #"))
+        // Con dos Valentinas, anotar pide cuál; con el id, anota y los cuidados se suman.
+        assertTrue(h("anotar_clienta", "clienta" to "Valentina", "cuidados" to "x").startsWith("Hay varias"))
+        h("anotar_clienta", "clienta" to "#${v.id}", "cuidados" to "Alérgica al acrílico")
+        val r = h("anotar_clienta", "clienta" to "#${v.id}", "cumpleanos" to "14 de marzo", "cuidados" to "Piel sensible")
+        assertTrue(r, r.contains("Cumpleaños: 14 de marzo"))
+        assertEquals("Alérgica al acrílico; Piel sensible", c.repo.clients.get(v.id)!!.careNotes)
+        assertTrue(h("anotar_clienta", "clienta" to "#${v.id}", "bebida" to "tinto").startsWith("No había nada nuevo"))
+        assertTrue(ef.tocoClientas && ef.lineas.any { it.contains("nueva clienta Valentina Ríos (Bebida: tinto)") })
+        assertTrue(c.repo.changes.since(0).any { it.tabla == "clientes" && it.entityId == v.id && it.accion == "EDITAR" })
+        // Anotó de verdad: decir «le actualicé la ficha» no lleva advertencia.
+        assertFalse(conAvisoDeFacultades("Le actualicé la ficha.", listOf("anotar_clienta"), ef).contains("⚠"))
+    }
+
+    /** Borrar desde el chat queda en el historial: se lista y se restaura, con la clienta y sus ventas. */
+    @Test fun borraListaYRestaura() = runBlocking {
+        val r = c.repo
+        val hoy = LocalDate.now()
+        val ana = r.clients.upsert(ClientEntity(name = "Ana María Gómez"))
+        r.visits.upsert(VisitEntity(clientId = ana, serviceId = 1, day = hoy.toEpochDay(), price = 38_000))
+        val manana = hoy.plusDays(1).atTime(15, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        r.appointments.upsert(AppointmentEntity(clientId = ana, serviceId = 1, startMillis = manana))
+        r.appointments.upsert(AppointmentEntity(clientName = "Luisa", serviceId = 2, startMillis = manana + 3_600_000))
+        val ef = Efectos()
+        fun b(vararg a: Pair<String, String>) = runBlocking { ejecutarBorrado(c, Llamada("x", "borrar", JsonObject().apply { a.forEach { (k, v) -> addProperty(k, v) } }), ef)!! }
+
+        // Dos citas ese día: sin nombre pregunta cuál; con el nombre (sin tildes) la encuentra.
+        assertTrue(b("que" to "CITA", "fecha" to hoy.plusDays(1).toString(), "motivo" to "x").startsWith("Hay 2"))
+        assertTrue(b("que" to "CITA", "fecha" to hoy.plusDays(1).toString(), "clienta" to "ana maria", "motivo" to "se mudó").startsWith(Efectos.BORRADO))
+        assertEquals(1, r.appointments.all().first().size)
+        // La clienta se va con su venta, y vuelve completa.
+        assertTrue(b("que" to "CLIENTA", "clienta" to "Gómez", "motivo" to "duplicada").contains("con sus 1 ventas"))
+        assertNull(r.clients.get(ana))
+        assertTrue(ef.borro)
+        val lista = ejecutarBorrado(c, Llamada("x", "borrados_recientes", JsonObject()), ef)!!
+        assertTrue(lista, lista.contains("Ana María Gómez (con 1 registros suyos)") && lista.contains("motivo: Gerente (chat): duplicada"))
+        val num = Regex("#(\\d+)[^\\n]*Ana María Gómez \\(").find(lista)!!.groupValues[1]
+        val rest = ejecutarBorrado(c, Llamada("x", "restaurar", JsonObject().apply { addProperty("id", num) }), ef)!!
+        assertTrue(rest, rest.startsWith(Efectos.RESTAURADO))
+        assertNotNull(r.clients.get(ana))
+        assertEquals(1, r.visits.listByClient(ana).size)
+        assertTrue(ef.restauro)
+        // No se restaura dos veces, ni se borra lo que no está permitido.
+        assertTrue(ejecutarBorrado(c, Llamada("x", "restaurar", JsonObject().apply { addProperty("id", num) }), ef)!!.contains("ya no se puede"))
+        assertTrue(b("que" to "PRODUCTO", "motivo" to "x").startsWith("Solo puedo"))
+    }
+
+    @Test fun elRecorteSoloSeMueveCadaDiezMensajes() {
+        assertEquals(0, ventana(29))
+        assertEquals(10, ventana(30))
+        assertEquals(10, ventana(39))
+        assertEquals(20, ventana(40))
+        assertTrue((30..200).all { n -> n - ventana(n) in 20..29 })
     }
 
     @Test fun cuotaDiceCuantosServiciosFaltan() = runBlocking {
@@ -88,5 +192,15 @@ class GerenteTest {
         assertTrue(nuevas.toString(), nuevas.any { it.contains("Madre") })
         assertTrue(prepararFechas(c, LocalDate.of(2027, 4, 20)).isEmpty()) // no duplica
         assertTrue(resumenRuta(c).first.isNotBlank())
+    }
+
+    /** Android (ICU) no acepta (?U) y el gerente fallaba en el teléfono aunque las pruebas en la PC pasaran (1.13.3). */
+    @Test fun sinBanderasDeRegexQueAndroidRechaza() {
+        val fuentes = java.io.File("src/main/java").walkTopDown().filter { it.extension == "kt" }.toList()
+        assertTrue("no encontré las fuentes", fuentes.isNotEmpty())
+        val malas = fuentes.flatMap { f -> f.readLines().withIndex()
+            .filter { (_, l) -> Regex("""\(\?[a-zA-Z]*U[a-zA-Z]*\)""").containsMatchIn(l.substringBefore("//")) }
+            .map { (i, _) -> "${f.name}:${i + 1}" } }
+        assertTrue("(?U) no funciona en Android: $malas", malas.isEmpty())
     }
 }

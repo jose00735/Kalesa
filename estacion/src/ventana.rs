@@ -120,6 +120,15 @@ pub struct Estacion {
     fin_mudanza: Arc<Mutex<Option<Result<String, String>>>>,
     mover_lo_que_hay: bool,
     ocupado_datos: Option<u64>,
+    // Con el celular
+    qrs: std::collections::HashMap<String, Option<Bitmap>>,
+    cel_importando: Arc<AtomicBool>,
+    cel_avance: descargas::Compartido,
+    cel_sin_sha: bool,
+    cel_preparando: Arc<AtomicBool>,
+    cel_nota: Arc<Mutex<Option<Result<String, String>>>>,
+    // En vivo
+    prueba: String,
 }
 
 impl Estacion {
@@ -131,6 +140,7 @@ impl Estacion {
         let est = Estado {
             config: cfg.clone(), equipo, fase: if listo { Fase::Detenido } else { Fase::Preparar },
             error: None, progreso: Default::default(), log: Vec::new(), emparejados: 0, mostrar: false, peticiones: 0,
+            en_vivo: Vec::new(),
         };
         Estacion {
             est: Arc::new(Mutex::new(est)), proceso: Arc::new(Mutex::new(None)), waker: None, abrir, abierta: false,
@@ -143,6 +153,8 @@ impl Estacion {
             probando: Arc::new(AtomicBool::new(false)), prueba_aws: Arc::new(Mutex::new(None)), nota_aws: None,
             logo: logo(), mudanza: Default::default(), moviendo: Arc::new(AtomicBool::new(false)),
             fin_mudanza: Arc::new(Mutex::new(None)), mover_lo_que_hay: true, ocupado_datos: None,
+            qrs: Default::default(), cel_importando: Arc::new(AtomicBool::new(false)), cel_avance: Default::default(), cel_sin_sha: false, cel_preparando: Arc::new(AtomicBool::new(false)), cel_nota: Arc::new(Mutex::new(None)),
+            prueba: String::new(),
         }
     }
 
@@ -174,7 +186,9 @@ impl Estacion {
                             None => (cfg.repo_personalizado.clone(), vec![cfg.cuant_personalizada.clone()]),
                         };
                         let c: Vec<&str> = cuants.iter().map(String::as_str).collect();
-                        if cfg.anti_crappy {
+                        if let Some(p) = crate::celular::modelo_completo(&repo, &c) {
+                            p // llegó desde el celular
+                        } else if cfg.anti_crappy {
                             let dir = descargas::carpeta_del_repo(&repo);
                             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
                             crate::nube::bajar_por_aws(&cfg, &repo, &c, &dir, &prog)?
@@ -230,6 +244,11 @@ impl App for Estacion {
             app.open_window(Window::named("principal"), opciones());
         }
         if self.arrancar_luego.swap(false, Ordering::SeqCst) { self.preparar_y_arrancar(); }
+        // Llegó del celular todo lo que faltaba: se enciende la IA.
+        if crate::celular::TODO_LISTO.swap(false, Ordering::SeqCst)
+            && matches!(self.est.lock().unwrap().fase, Fase::Preparar | Fase::Error | Fase::Detenido) {
+            self.preparar_y_arrancar();
+        }
         if self.cerrar_todo { servidor::detener(&self.proceso); app.quit(); }
     }
 
@@ -365,15 +384,97 @@ impl Estacion {
             if fase == Fase::Corriendo || fase == Fase::Iniciando {
                 if ui.button("Apagar el modelo").icon(IconName::Stop).outline().clicked() {
                     servidor::detener(&self.proceso);
-                    self.est.lock().unwrap().fase = Fase::Detenido;
+                    let mut e = self.est.lock().unwrap();
+                    e.fase = Fase::Detenido;
+                    e.registro("■ Apagaste el modelo desde la ventana".into());
                 }
-                if ui.button("Reiniciar").icon(IconName::Refresh).outline().clicked() { self.preparar_y_arrancar(); }
+                if ui.button("Reiniciar").icon(IconName::Refresh).outline().clicked() {
+                    self.est.lock().unwrap().registro("↻ Reiniciaste el modelo desde la ventana".into());
+                    self.preparar_y_arrancar();
+                }
             } else if fase == Fase::Detenido && ui.button("Encender el modelo").icon(IconName::Play).primary().clicked() {
                 self.preparar_y_arrancar();
             }
             if ui.button("Salir por completo").icon(IconName::Power).ghost().clicked() { self.cerrar_todo = true; }
         });
         if emparejados > 0 { ui.text(format!("Teléfonos emparejados en esta sesión: {emparejados}")).text_sm().muted(); }
+        self.en_vivo(ui, fase);
+    }
+
+    /// Lo que el modelo está escribiendo ahora (y los últimos pedidos), con su registro.
+    fn en_vivo(&mut self, ui: &mut Ui<'_>, fase: Fase) {
+        use crate::envivo::Etapa;
+        let sesiones: Vec<crate::envivo::Sesion> = self.est.lock().unwrap().en_vivo.iter().rev().cloned().collect();
+        if sesiones.iter().any(|s| s.activa()) { ui.request_repaint_after(std::time::Duration::from_millis(250)); }
+        ui.card().gap(10).children(|ui| {
+            ui.row().w_fill().gap(8).items_center().children(|ui| {
+                ui.heading("En vivo");
+                ui.spacer();
+                if ui.button("Ver registro").icon(IconName::Terminal).outline().small().clicked() { self.pagina = Pagina::Avanzado; }
+                if ui.button("Abrir archivo de registro").icon(IconName::HardDrive).ghost().small().clicked() {
+                    #[cfg(windows)] { let _ = std::process::Command::new("explorer").arg(format!("/select,{}", crate::estado::archivo_registro().display())).spawn(); }
+                }
+            });
+            if fase == Fase::Corriendo {
+                ui.row().w_fill().gap(8).items_center().children(|ui| {
+                    ui.text_input(&mut self.prueba).placeholder("Pregúntale algo al modelo para probarlo desde aquí");
+                    let listo = !self.prueba.trim().is_empty();
+                    if ui.button("Probar").icon(IconName::Play).primary().small().clicked() && listo {
+                        crate::envivo::probar(std::mem::take(&mut self.prueba), self.est.clone(), Arc::new(self.despertador()));
+                    }
+                });
+            }
+            if sesiones.is_empty() {
+                ui.text("Cuando el teléfono le pida algo a la IA, aquí verás lo que el modelo va escribiendo, palabra por palabra.").muted();
+            }
+            for s in &sesiones {
+                let t = s.transcurrido().as_secs_f64();
+                ui.column().w_fill().gap(4).p(10).rounded(8).bg(Color::hex(ARENA)).children(|ui| {
+                    ui.row().w_fill().gap(8).items_center().children(|ui| {
+                        if s.activa() { ui.spinner(); }
+                        match &s.etapa {
+                            Etapa::Esperando => { ui.badge("Esperando al modelo").warning(); }
+                            Etapa::Leyendo(h, tot) => { ui.badge(format!("Leyendo el pedido {}%", h * 100 / (*tot).max(1))).warning(); }
+                            Etapa::Pensando => { ui.badge("Pensando").primary(); }
+                            Etapa::Escribiendo => { ui.badge("Escribiendo").primary(); }
+                            Etapa::Herramienta => { ui.badge("Pidiendo una herramienta").primary(); }
+                            Etapa::Listo => { ui.badge("Listo").success(); }
+                            Etapa::Fallo => { ui.badge("Falló").danger(); }
+                            Etapa::Cancelado => { ui.badge("Detenido"); }
+                        }
+                        ui.text(format!("#{} · {}", s.id, s.origen)).font_medium();
+                        ui.spacer();
+                        let mut d = vec![format!("{t:.0} s"), format!("{} tokens", s.tokens)];
+                        if let Some(v) = s.velocidad() { d.push(format!("{v:.1} tokens/s")); }
+                        if let Some(p) = s.primer_texto { d.push(format!("1.ª palabra a los {:.0} s", p.as_secs_f64())); }
+                        ui.text(d.join(" · ")).text_sm().muted();
+                        if s.activa() && ui.button("Detener").icon(IconName::Stop).outline().small().clicked() {
+                            crate::envivo::detener(&self.est, s.id);
+                        }
+                    });
+                    if !s.pedido.is_empty() { ui.text(format!("Pedido: «{}»", s.pedido)).text_sm().muted(); }
+                    if s.activa() && s.primer_texto.is_none() && t > 20.0 {
+                        ui.text("Todavía no escribe: el modelo está leyendo el pedido (con muchas herramientas o historial esto tarda). Si pasa mucho tiempo, mira el registro.").text_sm().text_color(Color::hex(ORO));
+                    }
+                    let ultimas = |txt: &str, n: usize| -> Vec<String> {
+                        let mut v: Vec<String> = txt.lines().map(str::to_string).collect();
+                        if v.len() > n { v.drain(..v.len() - n); }
+                        v
+                    };
+                    if !s.razonamiento.is_empty() {
+                        ui.text("Lo que piensa:").text_sm().font_semibold().muted();
+                        for l in ultimas(&s.razonamiento, 6) { ui.text(l).text_sm().muted(); }
+                    }
+                    if !s.texto.is_empty() {
+                        for l in ultimas(&s.texto, if s.activa() { 18 } else { 8 }) { ui.text(l); }
+                    }
+                    for h in &s.herramientas {
+                        ui.text(format!("🔧 {}({})", h.nombre, h.argumentos)).mono().text_sm().text_color(Color::hex(AZUL));
+                    }
+                    if matches!(s.etapa, Etapa::Fallo) { ui.text(&s.motivo).text_sm().text_color(Color::hex(0xB3261E)); }
+                });
+            }
+        });
     }
 
     fn pagina_telefono(&mut self, ui: &mut Ui<'_>, cfg: &Config, fase: Fase) {
@@ -436,7 +537,8 @@ impl Estacion {
         });
         ui.card().gap(6).children(|ui| {
             ui.text("Memoria de conversación (contexto)").font_semibold();
-            ui.select(&mut self.contexto, &[(16384u32, "16 000 tokens · más rápido"), (32768, "32 000 tokens · recomendado"), (65536, "64 000 tokens · más RAM")]);
+            ui.select(&mut self.contexto, &[(16384u32, "8 000 tokens · más rápido"), (32768, "16 000 tokens · recomendado"), (65536, "32 000 tokens · más memoria")]);
+            ui.text("Atiende una conversación a la vez; si llegan dos, la segunda espera su turno.").text_sm().muted();
         });
         let cambio = self.modelo_sel != cfg.modelo || self.contexto != cfg.contexto
             || (self.modelo_sel == "personalizado" && (self.repo != cfg.repo_personalizado || self.cuant != cfg.cuant_personalizada));
@@ -451,11 +553,14 @@ impl Estacion {
                 if otro_modelo { e.config.archivo_modelo = None; e.config.tps_medido = None; }
                 e.config.n_cpu_moe = None;
                 e.config.guardar();
+                let m = e.nombre_modelo();
+                e.registro(format!("↻ Cambiaste a {m} (contexto de {} tokens): se reinicia el modelo", (self.contexto / 2).max(8192)));
             }
             self.pagina = Pagina::Inicio;
             self.preparar_y_arrancar();
         }
         self.carpeta_de_modelos(ui, cfg);
+        self.con_el_celular(ui, cfg);
         self.anti_crappy(ui, cfg);
         self.llevar_a_otra_pc(ui, cfg);
     }
@@ -498,6 +603,103 @@ impl Estacion {
         if let Some([nueva]) = ui.file_dialog_result("carpeta-datos") {
             let nueva = nueva.clone();
             self.cambiar_carpeta(nueva, self.mover_lo_que_hay);
+        }
+    }
+
+    /// Descargar el modelo con el celular en otra red, pasarlo por cable e importarlo.
+    fn con_el_celular(&mut self, ui: &mut Ui<'_>, cfg: &Config) {
+        if let Some(r) = self.cel_nota.lock().unwrap().take() {
+            match r { Ok(m) => self.aviso = Some(m), Err(e) => self.error_traslado = Some(e) }
+        }
+        let preparando = self.cel_preparando.load(Ordering::SeqCst);
+        let importando = self.cel_importando.load(Ordering::SeqCst);
+        let (repo, nombre, _) = crate::celular::eleccion(cfg);
+        let pedido = crate::celular::guardado().filter(|p| p.repo == repo);
+        let mut qrs = std::mem::take(&mut self.qrs);
+        ui.card().gap(10).children(|ui| {
+            ui.row().gap(8).items_center().children(|ui| {
+                ui.icon(IconName::Smartphone);
+                ui.heading("Con el celular");
+            });
+            ui.text("¿El internet de aquí no da? Descarga el modelo con el celular en otra red, pásalo a la PC por cable USB e impórtalo aquí.").text_sm().muted();
+
+            ui.text(format!("1. Antes de salir: descarga en el celular «{nombre}»")).font_medium();
+            match &pedido {
+                None => {
+                    ui.text("La estación consulta una sola vez la lista de archivos (unos pocos KB) y la guarda.").text_sm().muted();
+                    if preparando {
+                        ui.row().gap(8).items_center().children(|ui| { ui.spinner(); ui.text("Consultando Hugging Face…").text_sm(); });
+                    } else if ui.button("Preparar los enlaces").icon(IconName::Smartphone).outline().clicked() {
+                        let (c, fl, nota, d) = (cfg.clone(), self.cel_preparando.clone(), self.cel_nota.clone(), self.despertador());
+                        fl.store(true, Ordering::SeqCst);
+                        std::thread::spawn(move || {
+                            let r = crate::celular::preparar(&c).map(|p| format!("Enlaces listos: {} archivo(s), {} en total.", p.archivos.len(), gb(p.archivos.iter().map(|a| a.tamano).sum())));
+                            *nota.lock().unwrap() = Some(r);
+                            fl.store(false, Ordering::SeqCst);
+                            d();
+                        });
+                    }
+                }
+                Some(p) => {
+                    let faltan = crate::celular::faltantes(p);
+                    if faltan.is_empty() {
+                        ui.text("✓ Ya está todo en esta PC.").text_sm().text_color(Color::hex(0x2EB872));
+                    } else {
+                        let total: u64 = faltan.iter().map(|a| a.tamano).sum();
+                        ui.text(format!("Escanea cada código y descárgalo. Necesitas {} libres en el celular.", gb(total))).text_sm().muted();
+                    }
+                    for a in faltan {
+                        ui.row().gap(14).items_center().children(|ui| {
+                            if let Some(b) = qrs.entry(a.url.clone()).or_insert_with(|| crate::celular::qr(&a.url, 4)) {
+                                ui.image(b).w(200).h(200);
+                            }
+                            ui.column().gap(4).children(|ui| {
+                                ui.text(&a.nombre).font_medium();
+                                let que = if a.destino == crate::celular::Destino::Motor { "Motor llama.cpp" } else { "Modelo" };
+                                ui.text(format!("{que} · {}", gb(a.tamano))).text_sm().muted();
+                                ui.text(&a.url).text_sm().selectable();
+                                if ui.button("Copiar enlace").icon(IconName::Copy).ghost().small().clicked() { ui.copy_text(&a.url); }
+                            });
+                        });
+                    }
+                }
+            }
+
+            ui.separator();
+            ui.text("2. De vuelta en casa: pásalos a la PC (cable USB) e impórtalos").font_medium();
+            ui.text("Cada archivo se comprueba con su SHA-256 oficial antes de instalarlo. Si está en el mismo disco que la carpeta de modelos se mueve al instante; si no, se copia y el original queda donde estaba.").text_sm().muted();
+            ui.checkbox(&mut self.cel_sin_sha, "Importar sin comprobar el SHA-256");
+            if self.cel_sin_sha {
+                ui.text("Más rápido, pero un archivo dañado se instalaría igual y fallaría después, al cargar el modelo. Igual se revisan el nombre y el tamaño.").text_sm().muted();
+            }
+            if importando {
+                ui.request_repaint_after(std::time::Duration::from_millis(400));
+                let g = self.cel_avance.lock().map(|g| g.clone()).unwrap_or_default();
+                ui.text(&g.etiqueta).font_medium();
+                barra(ui, &g);
+            } else if ui.button("Importar archivos descargados…").icon(IconName::Upload).primary().clicked() {
+                ui.show_file_dialog("celular-importar", FileDialog::open_files().title("Elige los archivos descargados").filter("Modelo o motor", &["gguf", "zip"]));
+            }
+        });
+        self.qrs = qrs;
+        if let Some(rutas) = ui.file_dialog_result("celular-importar") {
+            let rutas = rutas.to_vec();
+            let (c, fl, avance, nota, est, d) = (cfg.clone(), self.cel_importando.clone(), self.cel_avance.clone(), self.cel_nota.clone(), self.est.clone(), self.despertador());
+            let verificar = !self.cel_sin_sha;
+            fl.store(true, Ordering::SeqCst);
+            std::thread::spawn(move || {
+                let (mut bien, mut mal) = (Vec::new(), Vec::new());
+                for r in &rutas {
+                    match crate::celular::importar(&c, r, verificar, &avance) {
+                        Ok(m) => { est.lock().unwrap().registro(m.clone()); bien.push(m) }
+                        Err(m) => { est.lock().unwrap().registro(format!("ERROR al importar: {m}")); mal.push(m) }
+                    }
+                    d();
+                }
+                *nota.lock().unwrap() = Some(if mal.is_empty() { Ok(bien.join("\n")) } else { Err(mal.join("\n")) });
+                fl.store(false, Ordering::SeqCst);
+                d();
+            });
         }
     }
 
@@ -727,9 +929,13 @@ impl Estacion {
 
     fn pagina_registro(&mut self, ui: &mut Ui<'_>) {
         encabezado(ui, "Para revisar si algo falla", "Registro");
-        let lineas: Vec<String> = self.est.lock().unwrap().log.iter().rev().take(250).rev().cloned().collect();
+        let lineas: Vec<String> = self.est.lock().unwrap().log.iter().rev().take(400).rev().cloned().collect();
+        ui.request_repaint_after(std::time::Duration::from_secs(1)); // se ve llegar lo nuevo
         ui.row().gap(8).children(|ui| {
             if ui.button("Copiar registro").icon(IconName::Copy).outline().small().clicked() { ui.copy_text(lineas.join("\n")); self.aviso = Some("Registro copiado".into()); }
+            if ui.button("Abrir archivo de registro").icon(IconName::Terminal).outline().small().clicked() {
+                #[cfg(windows)] { let _ = std::process::Command::new("explorer").arg(format!("/select,{}", crate::estado::archivo_registro().display())).spawn(); }
+            }
             if ui.button("Abrir carpeta de datos").icon(IconName::HardDrive).outline().small().clicked() {
                 #[cfg(windows)] { let _ = std::process::Command::new("explorer").arg(config::carpeta()).spawn(); }
             }

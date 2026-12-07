@@ -35,13 +35,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.klsbeauty.app.AppContainer
 import com.klsbeauty.app.ai.IaConfig
-import com.klsbeauty.app.ai.Msg
-import com.klsbeauty.app.ai.atenderMensaje
+import com.klsbeauty.app.ai.ChatEnCurso
 import com.klsbeauty.app.data.Conversaciones
 import com.klsbeauty.app.data.db.ChatDiaEntity
 import com.klsbeauty.app.data.db.ChatMensajeEntity
 import com.klsbeauty.app.ui.theme.Kls
-import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -77,29 +75,28 @@ fun GerenteChat(c: AppContainer, cfg: IaConfig, inicio: String? = null) {
 @Composable
 private fun ChatDeHoy(c: AppContainer, cfg: IaConfig, inicio: String?, onDias: () -> Unit) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
     val hoy = remember { Conversaciones.hoy() }
     val mensajes by rememberFlow(emptyList<ChatMensajeEntity>(), hoy) { c.repo.chat.mensajesDe(hoy) }
     val anteriores by rememberFlow(emptyList<ChatDiaEntity>(), hoy) { c.repo.chat.anteriores(hoy) }
     var texto by remember { mutableStateOf("") }
-    var pensando by remember { mutableStateOf(false) }
+    // La conversación sigue aunque se cierre esta pantalla (ver ChatEnCurso).
+    val pensando by ChatEnCurso.pensando.collectAsState()
+    val enVivo by ChatEnCurso.enVivo.collectAsState()
+    val alFrente by ChatEnCurso.appAlFrente.collectAsState()
+    LaunchedEffect(alFrente) { if (alFrente) ChatEnCurso.leido(ctx) }
+    DisposableEffect(Unit) {
+        ChatEnCurso.chatVisible.value = true
+        ChatEnCurso.leido(ctx)
+        onDispose { ChatEnCurso.chatVisible.value = false }
+    }
     val porAclarar by rememberFlow(emptyList<com.klsbeauty.app.data.db.NotaGerente>()) { c.repo.notas.abiertas(com.klsbeauty.app.data.Aclarar.TIPO) }
     var verAclarar by remember { mutableStateOf(false) }
     var inicioEnviado by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
 
     fun enviar(t: String) {
-        val pregunta = t.trim()
-        if (pregunta.isEmpty() || pensando) return
-        texto = ""; pensando = true
-        scope.launch {
-            Conversaciones.guardar(c.repo, ChatMensajeEntity.DUENA, pregunta)
-            // El gerente ve solo la conversación de hoy; lo de días anteriores lo recuerda por su bitácora.
-            val contexto = c.repo.chat.listMensajesDe(hoy).filter { !it.error }.map { Msg(it.rol, it.texto) }
-            runCatching { atenderMensaje(ctx, c, contexto).first }
-                .onSuccess { Conversaciones.guardar(c.repo, ChatMensajeEntity.GERENTE, it.ifBlank { "Listo." }) }
-                .onFailure { Conversaciones.guardar(c.repo, ChatMensajeEntity.GERENTE, it.message ?: "No pude responder. Revisa la conexión del motor de IA.", error = true) }
-            pensando = false
-        }
+        if (t.isBlank() || pensando) return
+        texto = ""
+        ChatEnCurso.enviar(ctx, c, t)
     }
 
     // Mensaje que llega desde el panel (recorrido, «seguir aclarando»): se envía una sola vez.
@@ -127,7 +124,7 @@ private fun ChatDeHoy(c: AppContainer, cfg: IaConfig, inicio: String?, onDias: (
                 Text("Cada día empieza limpio", color = Kls.Gris, fontSize = 11.sp)
             }
         }
-        Burbujas(mensajes, pensando, Modifier.weight(1f), vacio = {
+        Burbujas(mensajes, pensando, enVivo, Modifier.weight(1f), vacio = {
             Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("Escríbele al gerente", style = MaterialTheme.typography.titleLarge, color = Kls.Azul)
                 Spacer(Modifier.height(6.dp))
@@ -172,7 +169,7 @@ private fun BarraEscribir(texto: String, onTexto: (String) -> Unit, habilitado: 
 /** Lista de burbujas pegada abajo (como WhatsApp): al abrir el teclado sigue viéndose lo último. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Burbujas(mensajes: List<ChatMensajeEntity>, pensando: Boolean, modifier: Modifier, vacio: @Composable () -> Unit) {
+private fun Burbujas(mensajes: List<ChatMensajeEntity>, pensando: Boolean, enVivo: String, modifier: Modifier, vacio: @Composable () -> Unit) {
     val estado = rememberLazyListState()
     val clip = LocalClipboardManager.current
     val ctx = LocalContext.current
@@ -180,7 +177,8 @@ private fun Burbujas(mensajes: List<ChatMensajeEntity>, pensando: Boolean, modif
     if (mensajes.isEmpty() && !pensando) { Box(modifier.fillMaxWidth(), contentAlignment = Alignment.BottomCenter) { vacio() }; return }
     val invertidos = mensajes.asReversed()
     LazyColumn(modifier.fillMaxWidth(), state = estado, reverseLayout = true, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)) {
-        if (pensando) item(key = "escribiendo") { Escribiendo() }
+        // Lo que el gerente va escribiendo (con la PC se ve palabra por palabra); antes, los puntitos.
+        if (pensando) item(key = "escribiendo") { if (enVivo.isBlank()) Escribiendo() else BurbujaEnVivo(enVivo) }
         items(invertidos.size, key = { invertidos[it].id }) { i ->
             val m = invertidos[i]
             val anterior = invertidos.getOrNull(i + 1) // en pantalla queda arriba
@@ -190,7 +188,7 @@ private fun Burbujas(mensajes: List<ChatMensajeEntity>, pensando: Boolean, modif
             Column {
                 if (anterior == null || millisToDate(anterior.at) != millisToDate(m.at)) FechaChip(millisToDate(m.at))
                 Burbuja(m, primeraDelGrupo, respondida, Modifier.padding(top = if (primeraDelGrupo) 8.dp else 2.dp)) {
-                    clip.setText(AnnotatedString(m.texto)); toast(ctx, "Mensaje copiado")
+                    clip.setText(AnnotatedString(com.klsbeauty.app.ui.components.sinFormato(m.texto))); toast(ctx, "Mensaje copiado")
                 }
             }
         }
@@ -209,13 +207,32 @@ private fun Burbuja(m: ChatMensajeEntity, primera: Boolean, respondida: Boolean,
             .combinedClickable(onClick = {}, onLongClick = onCopiar).padding(start = 10.dp, end = 8.dp, top = 6.dp, bottom = 5.dp)) {
             Column {
                 if (!mia && primera) Text(if (m.error) "No se pudo responder" else "Gerente", color = if (m.error) Kls.NoTexto else Kls.Oro, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                Text(m.texto, color = if (m.error) Kls.NoTexto else Kls.Texto, fontSize = 15.sp, lineHeight = 20.sp)
+                Text(com.klsbeauty.app.ui.components.conFormato(m.texto), color = if (m.error) Kls.NoTexto else Kls.Texto, fontSize = 15.sp, lineHeight = 20.sp)
                 Row(Modifier.align(Alignment.End), verticalAlignment = Alignment.CenterVertically) {
                     Text(millisToTime(m.at), color = Kls.Gris, fontSize = 11.sp)
                     if (mia) {
                         Spacer(Modifier.width(3.dp))
                         Icon(Icons.Filled.DoneAll, if (respondida) "Respondido" else "Enviado", tint = if (respondida) Kls.AzulClaro else Kls.Gris, modifier = Modifier.size(15.dp))
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BurbujaEnVivo(texto: String) {
+    val forma = RoundedCornerShape(2.dp, 12.dp, 12.dp, 12.dp)
+    val t = rememberInfiniteTransition(label = "cursor")
+    val a by t.animateFloat(1f, 0f, infiniteRepeatable(tween(500), RepeatMode.Reverse), label = "parpadeo")
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        Box(Modifier.widthIn(max = 310.dp).padding(end = 48.dp).shadow(1.dp, forma).clip(forma).background(BurbujaGerente)
+            .padding(start = 10.dp, end = 8.dp, top = 6.dp, bottom = 6.dp)) {
+            Column {
+                Text("Gerente · escribiendo…", color = Kls.Oro, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(com.klsbeauty.app.ui.components.conFormato(texto), color = Kls.Texto, fontSize = 15.sp, lineHeight = 20.sp, modifier = Modifier.weight(1f, fill = false))
+                    Box(Modifier.padding(start = 2.dp, bottom = 3.dp).size(2.dp, 15.dp).alpha(a).background(Kls.Oro))
                 }
             }
         }
@@ -282,7 +299,7 @@ private fun DiaAnterior(c: AppContainer, d: ChatDiaEntity, onVolver: () -> Unit)
     androidx.activity.compose.BackHandler(onBack = onVolver)
     Column(Modifier.fillMaxSize().background(FondoChat)) {
         CabeceraVolver(nombreDia(LocalDate.ofEpochDay(d.dia)), onVolver)
-        Burbujas(mensajes, false, Modifier.weight(1f), vacio = {})
+        Burbujas(mensajes, false, "", Modifier.weight(1f), vacio = {})
         Text("Solo lectura · para seguir el tema, pregúntalo hoy", color = Kls.Gris, fontSize = 12.sp,
             modifier = Modifier.fillMaxWidth().background(Kls.Fondo).padding(12.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
     }

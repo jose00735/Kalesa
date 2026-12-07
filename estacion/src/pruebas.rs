@@ -1,14 +1,28 @@
 use crate::config::{Config, PUERTO_LAN, PUERTO_LLAMA};
-use crate::estado::{Estado, Fase};
+use crate::estado::Estado;
 use std::io::Write;
 use std::sync::{Arc, Mutex};
+
+/// Las pruebas que cambian %LOCALAPPDATA% no pueden correr a la vez.
+static AMBIENTE: Mutex<()> = Mutex::new(());
 
 fn llama_falso() {
     let s = tiny_http::Server::http(("127.0.0.1", PUERTO_LLAMA)).unwrap();
     std::thread::spawn(move || for mut r in s.incoming_requests() {
         let mut b = String::new(); let _ = std::io::Read::read_to_string(r.as_reader(), &mut b);
         let cuerpo = if r.url() == "/health" { "{\"status\":\"ok\"}".to_string() }
-            else { format!("{{\"choices\":[{{\"message\":{{\"content\":\"eco {}\"}}}}]}}", b.len()) };
+            else if b.contains("\"stream\":true") {
+                // como llama-server: la respuesta por partes
+                format!("data: {{\"choices\":[{{\"index\":0,\"delta\":{{\"content\":\"eco \"}}}}]}}
+
+data: {{\"choices\":[{{\"index\":0,\"delta\":{{\"content\":\"{}\"}}}}]}}
+
+data: {{\"choices\":[{{\"index\":0,\"delta\":{{}},\"finish_reason\":\"stop\"}}]}}
+
+data: [DONE]
+
+", b.len())
+            } else { format!("{{\"choices\":[{{\"message\":{{\"content\":\"eco {}\"}}}}]}}", b.len()) };
         let _ = r.respond(tiny_http::Response::from_string(cuerpo));
     });
 }
@@ -18,8 +32,7 @@ fn pasarela_empareja_y_reenvia() {
     llama_falso();
     let mut cfg = Config::default();
     cfg.codigo = "123456".into(); cfg.token = "secreto".into();
-    let est = Estado { config: cfg, equipo: Default::default(), fase: Fase::Corriendo, error: None,
-        progreso: Default::default(), log: vec![], emparejados: 0, mostrar: false, peticiones: 0 };
+    let est = Estado { config: cfg, ..Estado::de_prueba() };
     let est = Arc::new(Mutex::new(est));
     assert!(crate::pasarela::arrancar(est.clone(), || {}));
     let base = format!("http://127.0.0.1:{PUERTO_LAN}");
@@ -32,9 +45,43 @@ fn pasarela_empareja_y_reenvia() {
     let sin = ureq::post(&format!("{base}/v1/chat/completions")).send_string("{}");
     assert!(matches!(sin, Err(ureq::Error::Status(401, _))));
     let r: serde_json::Value = ureq::post(&format!("{base}/v1/chat/completions")).set("Authorization", "Bearer secreto")
-        .send_string("{\"x\":1}").unwrap().into_json().unwrap();
-    assert_eq!(r["choices"][0]["message"]["content"], "eco 7");
+        .send_string("{\"messages\":[{\"role\":\"user\",\"content\":\"hola\"}]}").unwrap().into_json().unwrap();
+    assert!(r["choices"][0]["message"]["content"].as_str().unwrap().starts_with("eco "), "{r}");
+    assert!(est.lock().unwrap().log.iter().any(|l| l.starts_with("✓ #")), "el pedido queda en el registro");
     assert_eq!(est.lock().unwrap().emparejados, 1);
+}
+
+#[test]
+fn comparte_el_modelo_de_colomboracle_sin_quitarselo() {
+    let d = std::env::temp_dir().join(format!("kalesa-compartir-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let colombo = d.join("IA Colombo");
+    std::fs::create_dir_all(colombo.join("qwen3-14b-q4km")).unwrap();
+    let origen = colombo.join("qwen3-14b-q4km").join("Qwen3-14B-Q4_K_M.gguf");
+    let f = std::fs::File::create(&origen).unwrap();
+    f.set_len(9_001_753_984).unwrap(); // archivo disperso: no ocupa 9 GB de verdad
+    let cfg = d.join("config.toml");
+    std::fs::write(&cfg, format!("models_dir = '{}'
+
+[download]
+connections = 4
+", colombo.display())).unwrap();
+    let modelos = d.join("modelos");
+    let p: crate::descargas::Compartido = Default::default();
+    let r = crate::descargas::compartir_de_colomboracle(&cfg, "unsloth/Qwen3-14B-GGUF", &["Q4_K_M"], &modelos, &p).unwrap().unwrap();
+    assert_eq!(r, modelos.join("unsloth__Qwen3-14B-GGUF").join("Qwen3-14B-Q4_K_M.gguf"));
+    assert_eq!(std::fs::metadata(&r).unwrap().len(), 9_001_753_984);
+    assert!(origen.is_file(), "Colomboracle conserva su archivo");
+    // Medio+ (Q5_K_M, mismo repositorio) no se lleva el Q4 de Colomboracle.
+    assert!(crate::descargas::compartir_de_colomboracle(&cfg, "unsloth/Qwen3-14B-GGUF", &["Q5_K_M"], &modelos, &p).is_none());
+    assert!(crate::descargas::es_cuant("Qwen3-14B-UD-Q4_K_XL-00001-of-00002.gguf", &["UD-Q4_K_XL"]) && !crate::descargas::es_cuant("Qwen3-14B-Q4_K_M.gguf", &["Q5_K_M"]));
+    assert!(crate::descargas::otra_cuant("Qwen3-14B-Q4_K_M.gguf", &["Q5_K_M"]) && !crate::descargas::otra_cuant("m-00001-of-00002.gguf", &["Q5_K_M"]) && !crate::descargas::otra_cuant("Qwen3-14B-Q5_K_M.gguf", &["Q5_K_M"]));
+    // Otro modelo, o un archivo incompleto: no se comparte.
+    assert!(crate::descargas::compartir_de_colomboracle(&cfg, "unsloth/Qwen3.5-9B-GGUF", &["Q4_K_M"], &modelos, &p).is_none());
+    std::fs::OpenOptions::new().write(true).open(&origen).unwrap().set_len(10).unwrap();
+    let _ = std::fs::remove_file(&r);
+    assert!(crate::descargas::compartir_de_colomboracle(&cfg, "unsloth/Qwen3-14B-GGUF", &["Q4_K_M"], &modelos, &p).is_none());
+    let _ = std::fs::remove_dir_all(&d);
 }
 
 #[test]
@@ -123,6 +170,7 @@ fn descarga_continua_donde_quedo() {
 
 #[test]
 fn paquete_ida_y_vuelta() {
+    let _turno = AMBIENTE.lock().unwrap_or_else(|e| e.into_inner());
     // Todo en una carpeta temporal: la estación usa %LOCALAPPDATA%\KalesaIA.
     let base = std::env::temp_dir().join(format!("kalesa_paquete_{}", std::process::id()));
     unsafe { std::env::set_var("LOCALAPPDATA", &base); }
@@ -275,4 +323,77 @@ fn mudanza_mueve_y_retoma() {
     assert!(!vieja.join("modelos").exists() && !vieja.join("llama").exists(), "el origen queda vacío");
     assert!(crate::mudanza::mover(&nueva, &nueva.join("modelos").join("x"), &p).is_err(), "no dentro de sí misma");
     let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn celular_importa_modelo_y_motor() {
+    use crate::celular::{Destino, Esperado, Pedido};
+    use sha2::{Digest, Sha256};
+    let _turno = AMBIENTE.lock().unwrap_or_else(|e| e.into_inner());
+    let base_dir = std::env::temp_dir().join(format!("kalesa_celular_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base_dir);
+    unsafe { std::env::set_var("LOCALAPPDATA", &base_dir); }
+    assert!(crate::config::raiz_datos().starts_with(&base_dir));
+    let sha = |d: &[u8]| Sha256::digest(d).iter().map(|b| format!("{b:02x}")).collect::<String>();
+
+    let parte1: Vec<u8> = (0..1_300_000u32).map(|i| (i % 251) as u8).collect();
+    let parte2: Vec<u8> = (0..900_000u32).map(|i| (i % 239) as u8).collect();
+    let motor = {
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        z.start_file("llama-server.exe", zip::write::SimpleFileOptions::default()).unwrap();
+        z.write_all(b"exe falso").unwrap();
+        z.finish().unwrap().into_inner()
+    };
+    let esperado = |nombre: &str, d: &[u8], destino| Esperado { nombre: nombre.into(), url: format!("https://ejemplo.invalid/{nombre}"), tamano: d.len() as u64, sha256: sha(d), destino };
+    let pedido = Pedido {
+        repo: "u/prueba-GGUF".into(),
+        nombre_modelo: "Prueba".into(),
+        archivos: vec![
+            esperado("m-00001-of-00002.gguf", &parte1, Destino::Modelo),
+            esperado("m-00002-of-00002.gguf", &parte2, Destino::Modelo),
+            esperado("llama-b1-bin-win-vulkan-x64.zip", &motor, Destino::Motor),
+        ],
+    };
+    std::fs::write(crate::config::raiz_datos().join("celular.json"), serde_json::to_vec(&pedido).unwrap()).unwrap();
+    let mut cfg = Config::default();
+    cfg.modelo = "personalizado".into();
+    cfg.repo_personalizado = "u/prueba-GGUF".into();
+    let descargas_dir = base_dir.join("Descargas");
+    std::fs::create_dir_all(&descargas_dir).unwrap();
+    let poner = |n: &str, d: &[u8]| { let r = descargas_dir.join(n); std::fs::write(&r, d).unwrap(); r };
+    let prog = Default::default();
+
+    // Dañado: no se instala y el archivo queda donde estaba.
+    let mut danada = parte2.clone();
+    danada[123_456] ^= 0xFF;
+    let r = poner("m-00002-of-00002.gguf", &danada);
+    assert!(crate::celular::importar(&cfg, &r, true, &prog).unwrap_err().contains("SHA-256"));
+    assert!(r.exists());
+    // Desconocido: igual.
+    let otro = poner("otra-cosa.gguf", b"hola");
+    assert!(crate::celular::importar(&cfg, &otro, true, &prog).is_err());
+    assert!(otro.exists());
+
+    // La parte 2 bien (con el nombre cambiado por el celular: se reconoce por tamaño).
+    let r = poner("m-00002-of-00002 (1).gguf", &parte2);
+    crate::celular::importar(&cfg, &r, true, &prog).unwrap();
+    assert!(!r.exists(), "mismo disco: se mueve");
+    assert!(crate::celular::modelo_completo("u/prueba-GGUF", &[]).is_none(), "falta la parte 1");
+    crate::celular::importar(&cfg, &poner("m-00001-of-00002.gguf", &parte1), true, &prog).unwrap();
+    assert!(!crate::celular::TODO_LISTO.load(std::sync::atomic::Ordering::SeqCst), "falta el motor");
+    let m = crate::celular::importar(&cfg, &poner("llama-b1-bin-win-vulkan-x64.zip", &motor), true, &prog).unwrap();
+    assert!(m.contains("Ya está todo"), "{m}");
+
+    let primera = crate::celular::modelo_completo("u/prueba-GGUF", &[]).expect("modelo completo");
+    // Sin comprobar: un archivo corto se rechaza igual (el tamaño sí se revisa).
+    let corto = poner("m-00001-of-00002.gguf", &parte1[..1000]);
+    assert!(crate::celular::importar(&cfg, &corto, false, &prog).is_err());
+    assert_eq!(std::fs::read(&primera).unwrap(), parte1);
+    assert!(crate::descargas::buscar_server(&crate::config::carpeta_llama()).is_some());
+    assert!(crate::celular::TODO_LISTO.swap(false, std::sync::atomic::Ordering::SeqCst));
+    // bajar_modelo ya no necesita internet para este repositorio.
+    let p = crate::descargas::bajar_modelo("u/prueba-GGUF", &["Q4_K_M"], &Default::default()).unwrap();
+    assert_eq!(p, primera);
+    assert!(base_dir.starts_with(std::env::temp_dir()));
+    let _ = std::fs::remove_dir_all(&base_dir);
 }
