@@ -6,6 +6,7 @@ import com.klsbeauty.app.AppContainer
 import com.klsbeauty.app.data.db.*
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
+import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -21,7 +22,10 @@ class EditarTest {
     private lateinit var c: AppContainer
     private val ef = Efectos()
 
+    @After fun sinHuella() { com.klsbeauty.app.auth.Huella.respuestaDePrueba = null }
+
     @Before fun datos() = runBlocking {
+        com.klsbeauty.app.auth.Huella.respuestaDePrueba = true // la dueña confirma con su huella
         c = AppContainer(ApplicationProvider.getApplicationContext())
         c.repo.services.upsert(ServiceEntity(1, "U02", "Uñas", "Manicure semipermanente", 38_000, supplyCost = 6_000, durationMin = 60))
         c.repo.services.upsert(ServiceEntity(2, "C01", "Color", "Retoque de tinte", 70_000, supplyCost = 25_000, durationMin = 90))

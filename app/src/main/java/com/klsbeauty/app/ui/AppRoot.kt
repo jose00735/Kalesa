@@ -109,6 +109,31 @@ private fun MainScaffold(c: AppContainer) {
     var chatAbierto by remember { mutableStateOf(false) }
     val pedirChat by com.klsbeauty.app.ai.ChatEnCurso.pedirAbrir.collectAsState()
     LaunchedEffect(pedirChat) { if (pedirChat) { com.klsbeauty.app.ai.ChatEnCurso.pedirAbrir.value = false; if (!chatVisible) chatAbierto = true } }
+    // Huella antes de borrar (botones «Borrar» y borrados que pide el gerente en el chat).
+    val ctxHuella = androidx.compose.ui.platform.LocalContext.current
+    val pedidoHuella by com.klsbeauty.app.auth.Huella.pedido.collectAsState()
+    val alFrenteHuella by com.klsbeauty.app.ai.ChatEnCurso.appAlFrente.collectAsState()
+    var mostrado by remember { mutableStateOf<com.klsbeauty.app.auth.Huella.Pedido?>(null) }
+    var sinBloqueo by remember { mutableStateOf<com.klsbeauty.app.auth.Huella.Pedido?>(null) }
+    LaunchedEffect(pedidoHuella, alFrenteHuella) {
+        val p = pedidoHuella ?: return@LaunchedEffect
+        // El PIN del teléfono abre otra pantalla y la app pasa por segundo plano: no volver a pedirlo.
+        if (!alFrenteHuella || mostrado === p) return@LaunchedEffect
+        mostrado = p
+        val act = com.klsbeauty.app.auth.Biometric.findActivity(ctxHuella)
+        fun fin(ok: Boolean) { p.responder(ok); com.klsbeauty.app.auth.Huella.pedido.compareAndSet(p, null) }
+        if (act != null && com.klsbeauty.app.auth.Huella.haySeguridad(ctxHuella)) com.klsbeauty.app.auth.Huella.mostrar(act, p, ::fin)
+        else sinBloqueo = p
+    }
+    sinBloqueo?.let { p ->
+        fun fin(ok: Boolean) { p.responder(ok); com.klsbeauty.app.auth.Huella.pedido.compareAndSet(p, null); sinBloqueo = null }
+        AlertDialog(onDismissRequest = { fin(false) }, containerColor = Kls.Tarjeta,
+            title = { Text(p.titulo, color = Kls.Azul) },
+            text = { Text(p.detalle + "\n\nTu teléfono no tiene huella ni bloqueo de pantalla; actívalos en Ajustes del teléfono para proteger tus datos.") },
+            confirmButton = { TextButton(onClick = { fin(true) }) { Text("Sí, borrar", color = Kls.NoTexto) } },
+            dismissButton = { TextButton(onClick = { fin(false) }) { Text("Cancelar", color = Kls.Gris) } })
+    }
+
     // Promoción armada en el chat: cierra el chat y va al Estudio de marca, donde el anuncio se crea a la vista.
     // Si la app estaba en segundo plano, espera a que vuelvas para que lo veas.
     val promoDelChat by com.klsbeauty.app.ai.ChatEnCurso.abrirEstudio.collectAsState()

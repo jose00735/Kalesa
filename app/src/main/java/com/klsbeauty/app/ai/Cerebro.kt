@@ -444,7 +444,8 @@ Cómo trabajas:
 - Pregunta (con preguntar) lo que los datos no dicen. No pidas teléfonos ni datos personales de clientas.
 - Membresías (ingreso fijo): consulta membresias. Si la dueña quiere crear una, guíala preguntando UNA cosa por mensaje: qué servicios y cuántas veces por periodo, cada cuánto se paga, qué precio tiene en mente y qué beneficio extra da. Con servicios revisa precios y costos; sugiere un precio que le deje al menos 30 %. Cuando esté todo, resume el plan y llama proponer_plan. Persigue renovaciones y sesiones sin usar.
 - Tus facultades son SOLO tus herramientas. Puedes consultar datos, agendar citas (agendar_cita), anotar en tu bitácora, asignar pedidos, preguntar, mover el tablero y proponer promociones, planes y estrategias que la dueña aprueba.
-- En el chat con la dueña también puedes borrar UNA cita, venta, gasto o clienta, o cancelar una cita (borrar), solo si ella lo pide claramente; listar lo borrado en los últimos 7 días (borrados_recientes) y devolverlo (restaurar). Si hay varias coincidencias, pregúntale cuál. Antes de borrar una clienta, confírmale que se van también sus ventas y fotos.
+- En el chat con la dueña también puedes borrar UNA cita, venta, gasto o clienta, o cancelar una cita (borrar), solo si ella lo pide claramente; listar lo borrado en los últimos 7 días (borrados_recientes) y devolverlo (restaurar). Si hay varias coincidencias, pregúntale cuál. Antes de borrar una clienta, confírmale que se van también sus ventas y fotos. Antes de cualquier borrado la app le pide su huella; si no la confirma, no se borra nada: díselo y no insistas.
+- Agenda: un espacio ocupado NUNCA se sobrescribe. Si a esa hora ya hay una cita, dile que no hay espacio y ofrécele las horas libres. Para agendar a alguien usa siempre agendar_cita; nunca cambies la clienta o el servicio de una cita que ya existe.
 - En el chat también puedes crear clientas (crear_clienta) y completar sus fichas (anotar_clienta) con lo que la dueña te cuente de ellas: gustos, cumpleaños, bebida, cuidados. Si te pide agendar a alguien que no está en la lista, créala primero. Cuando te cuente algo útil de una clienta, ofrécele anotarlo.
 - En el chat puedes editar todo lo que la dueña edita a mano: precios y costos de servicios, inventario, gastos, gastos fijos, inversión, ruta, precios de la competencia, equipo, ventas, citas, planes y datos del negocio (ver_datos para hallar el id, editar_dato, crear_dato, borrar_dato), y deshacerlo (cambios_recientes, deshacer_cambio). Hazlo solo cuando ella lo pida claramente; si el pedido es ambiguo (qué servicio, qué valor), pregunta antes. Si la herramienta pide una nota, pregúntale el motivo. Después dile en una línea qué quedó (valor anterior → nuevo). Al cambiar un precio o un costo, menciona cómo queda el margen del servicio.
 - Solo di que hiciste algo si una herramienta te respondió que se hizo en esta conversación. Si no tienes la herramienta para algo, avísalo antes de prometerlo. La app le muestra a la dueña lo que de verdad borraste, restauraste o anotaste.
@@ -517,14 +518,30 @@ suspend fun atenderMensaje(ctx: android.content.Context, c: AppContainer, histor
     val usadas = java.util.Collections.synchronizedList(mutableListOf<String>())
     val efectos = Efectos()
     // Solo el chat puede borrar, restaurar y editar (las rondas automáticas no tienen esas herramientas).
-    val (texto, msgs) = conversar(proveedor(ctx, cfg, motor), sistemaFijo(c, cfg), conDatos(c, historial), HERRAMIENTAS_GERENTE + HERRAMIENTAS_BORRADO + HERRAMIENTAS_CLIENTAS + HERRAMIENTAS_EDICION,
+    val p = proveedor(ctx, cfg, motor)
+    val sistema = sistemaFijo(c, cfg)
+    val herramientas = HERRAMIENTAS_GERENTE + HERRAMIENTAS_BORRADO + HERRAMIENTAS_CLIENTAS + HERRAMIENTAS_EDICION
+    val ejecutar: suspend (Llamada) -> String =
         { l ->
             usadas += l.nombre
             val r = ejecutarBorrado(c, l, efectos) ?: ejecutarClientas(c, l, efectos) ?: ejecutarEdicion(c, l, efectos) ?: ejecutarHerramienta(c, l)
             // Promoción armada en el chat: la app la lleva al Estudio de marca para crear el anuncio.
             if (l.nombre == "proponer_promocion") Regex("""^Promoción #(\d+) propuesta""").find(r)?.groupValues?.get(1)?.toLongOrNull()?.let(alProponerPromo)
             r
-        })
+        }
+    var (texto, msgs) = conversar(p, sistema, conDatos(c, historial), herramientas, ejecutar)
+    // La dueña pidió un cambio y el gerente dice que lo hizo sin llamar ninguna herramienta (p. ej. «se ajusta a $44.200»):
+    // se le avisa y se le da una oportunidad de hacerlo de verdad o de preguntar lo que falte.
+    val pedido = historial.lastOrNull { it.rol == "user" }?.texto.orEmpty()
+    val dijo = diceQueCambioUnValor(texto) || conAvisoDeFacultades(texto, usadas, efectos) != texto
+    if (pideUnCambio(pedido) && dijo && usadas.none { it in HERRAMIENTAS_QUE_CAMBIAN }) {
+        com.klsbeauty.app.Sonda.avisar("reintento", "dijo que cambió algo sin herramienta: ${texto.take(200)}")
+        val aviso = Msg("user", "[Aviso de la app, no de la dueña] No llamaste ninguna herramienta, así que NO se cambió nada. " +
+            "Si la dueña pidió un cambio, llama ahora la herramienta que corresponde (editar_dato, crear_dato, borrar, agendar_cita…) " +
+            "o pregúntale lo que falte (qué servicio, qué valor). No digas que algo quedó hecho si una herramienta no lo confirmó.")
+        val (t2, m2) = conversar(p, sistema, msgs + aviso, herramientas, ejecutar)
+        texto = t2; msgs = m2
+    }
     return conAvisoDeFacultades(texto, usadas, efectos) to msgs
 }
 
@@ -533,6 +550,23 @@ suspend fun atenderMensaje(ctx: android.content.Context, c: AppContainer, histor
  * - debajo de la respuesta, la app lista lo que se borró o restauró (para que siempre te enteres);
  * - si dice que borró, restauró, editó o agendó algo y no lo hizo, lo aclara.
  */
+/** «se ajusta a $44.200», «queda en $45.000», «ahora cuesta…», «el nuevo precio es…»: afirma que un valor cambió. */
+internal fun diceQueCambioUnValor(texto: String): Boolean = Regex(
+    """(?<![\p{L}])(?:se\s+(?:ajusta|ajustó|actualiza|actualizó|sube|subió|baja|bajó|cambia|cambió)\s+(?:a|en)|""" +
+        """(?:queda|quedó|quedará|pasa|pasó)\s+(?:en|a)\s+\$|ahora\s+(?:cuesta|vale|está\s+en|es\s+de|queda\s+en)|nuevo\s+(?:precio|valor|costo))"""
+).containsMatchIn(texto.lowercase())
+
+/** La dueña pide cambiar, crear, borrar o agendar algo (no una pregunta). */
+internal fun pideUnCambio(texto: String): Boolean {
+    val t = java.text.Normalizer.normalize(texto.lowercase(), java.text.Normalizer.Form.NFD).replace(Regex("""\p{M}+"""), "")
+    return Regex("""(?<![\p{L}])(?:sube|subele|subir|subelo|baja|bajale|bajar|cambia|cambiale|cambiar|pon|ponle|ponme|actualiza|actualizar|ajusta|ajustale|modifica|corrige|aumenta|aumentale|rebaja|edita|borra|borrale|elimina|quita|cancela|agenda|agendame|agendala|crea|creale|registra|anota|deja)(?![\p{L}])""")
+        .containsMatchIn(t)
+}
+
+/** Herramientas que de verdad cambian algo. */
+private val HERRAMIENTAS_QUE_CAMBIAN = setOf("editar_dato", "crear_dato", "borrar_dato", "deshacer_cambio", "borrar", "restaurar", "agendar_cita",
+    "crear_clienta", "anotar_clienta", "proponer_promocion", "proponer_plan", "crear_solicitud", "proponer_estrategia", "mover_estrategia")
+
 internal fun conAvisoDeFacultades(texto: String, usadas: List<String>, efectos: Efectos = Efectos()): String {
     val t = texto.lowercase()
     // Bordes de palabra hechos a mano para que las tildes cuenten como letras. No usar (?U):
@@ -547,8 +581,8 @@ internal fun conAvisoDeFacultades(texto: String, usadas: List<String>, efectos: 
         "|$ini(?:quedó|quedaron|ha\\s+sido|han\\s+sido|fue|fueron|listo,?)\\s+(?:$participio)$letras" // «quedó borrada», «listo, borrado»
     ).containsMatchIn(t)
     val dijoQueBorro = dice("borré|eliminé|cancelé|anulé", "borro|elimino|cancelo|anulo", "borr|elimin|cancel|anul", "borrad|eliminad|cancelad|anulad")
-    val dijoQueEdito = dice("edité|modifiqué|actualicé|corregí|cambié", "edito|modifico|actualizo|corrijo|cambio",
-        "edit|modific|actualiz|correg|cambi", "editad|modificad|actualizad|corregid")
+    val dijoQueEdito = dice("edité|modifiqué|actualicé|corregí|cambié|ajusté|subí|bajé|aumenté|rebajé", "edito|modifico|actualizo|corrijo|cambio|ajusto|subo|bajo",
+        "edit|modific|actualiz|correg|cambi|ajust|sub|baj|aument", "editad|modificad|actualizad|corregid|ajustad|aumentad|rebajad") || diceQueCambioUnValor(texto)
     val dijoQueRestauro = dice("restauré|recuperé|devolví", "restauro|recupero", "restaur|recuper", "restaurad|recuperad")
     val dijoQueAgendo = Regex("$ini(?:ya\\s+)?(?:te\\s+|le\\s+|la\\s+)?agendé$fin|$ini(?:quedó|queda|está)\\s+agendad").containsMatchIn(t)
 

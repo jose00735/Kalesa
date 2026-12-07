@@ -116,6 +116,10 @@ private suspend fun borrar(c: AppContainer, l: Llamada, efectos: Efectos): Strin
         efectos.lineas += linea
         return "$linea. Se puede restaurar durante 7 días (pídemelo o en Historial)."
     }
+    /** La dueña confirma con su huella antes de borrar; null si confirmó. */
+    suspend fun sinHuella(que: String): String? =
+        if (com.klsbeauty.app.auth.Huella.confirmar("Borrar $que", "Lo pidió el gerente en el chat. Motivo: $motivo")) null
+        else "NO SE BORRÓ NADA: la dueña no confirmó con su huella (canceló o no respondió). Díselo y no insistas."
     fun cual(opciones: List<String>) = "Hay ${opciones.size} que coinciden; pregúntale a la dueña cuál y vuelve a llamar con el id:\n" + opciones.take(12).joinToString("\n")
 
     when (que) {
@@ -136,11 +140,14 @@ private suspend fun borrar(c: AppContainer, l: Llamada, efectos: Efectos): Strin
             val titulo = "cita de ${nombreDe(ap)}, ${cuando(ap.startMillis)}"
             if (que == "CANCELAR_CITA") {
                 if (ap.status == AppointmentEntity.Estado.CANCELADA) return "Esa cita ya estaba cancelada."
+                if (!com.klsbeauty.app.auth.Huella.confirmar("Cancelar la $titulo", "Lo pidió el gerente en el chat. Motivo: $motivo"))
+                    return "NO SE CANCELÓ: la dueña no confirmó con su huella. Díselo y no insistas."
                 r.guardar(Tablas.citas, ap.copy(status = AppointmentEntity.Estado.CANCELADA), nota)
                 val linea = "${Efectos.BORRADO} se canceló la $titulo (sigue en la agenda como cancelada)"
                 efectos.lineas += linea
                 return "$linea. Se puede deshacer en Historial."
             }
+            sinHuella("la $titulo")?.let { return it }
             r.borrar(Tablas.citas, ap, nota)
             return hecho(titulo)
         }
@@ -155,6 +162,7 @@ private suspend fun borrar(c: AppContainer, l: Llamada, efectos: Efectos): Strin
                 "#${v.id} · ${LocalDate.ofEpochDay(v.day)} · ${clientas.firstOrNull { it.id == v.clientId }?.name ?: "Sin registrar"} · ${servicios[v.serviceId]?.name ?: ""} · ${Fmt.money(v.price)}"
             }
             val v = when (candidatas.size) { 0 -> return "No encontré esa venta."; 1 -> candidatas[0]; else -> return cual(candidatas.map(desc)) }
+            sinHuella("la venta ${desc(v).substringAfter(" · ")}")?.let { return it }
             r.borrar(Tablas.ventas, v, nota)
             return hecho("venta ${desc(v).substringAfter(" · ")}")
         }
@@ -168,6 +176,7 @@ private suspend fun borrar(c: AppContainer, l: Llamada, efectos: Efectos): Strin
             }
             val desc = { g: com.klsbeauty.app.data.db.ExpenseEntity -> "#${g.id} · ${LocalDate.ofEpochDay(g.day)} · ${g.concept} · ${Fmt.money(g.amount)}" }
             val g = when (candidatas.size) { 0 -> return "No encontré ese gasto."; 1 -> candidatas[0]; else -> return cual(candidatas.map(desc)) }
+            sinHuella("el gasto ${desc(g).substringAfter(" · ")}")?.let { return it }
             r.borrar(Tablas.gastos, g, nota)
             return hecho("gasto ${desc(g).substringAfter(" · ")}")
         }
@@ -179,6 +188,7 @@ private suspend fun borrar(c: AppContainer, l: Llamada, efectos: Efectos): Strin
             val cl = when (candidatas.size) { 0 -> return "No encontré esa clienta."; 1 -> candidatas[0]
                 else -> return cual(candidatas.map { "#${it.id} · ${it.name}" }) }
             val ventas = r.visits.listByClient(cl.id).size
+            sinHuella("a ${cl.name}" + if (ventas > 0) " con sus $ventas ventas y fotos" else "")?.let { return it }
             r.borrarClienta(cl, nota)
             return hecho("clienta ${cl.name}", if (ventas > 0) " con sus $ventas ventas y fotos" else "")
         }

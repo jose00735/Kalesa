@@ -7,6 +7,7 @@ import com.klsbeauty.app.data.db.*
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
+import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -19,7 +20,10 @@ import java.time.LocalDate
 class GerenteTest {
     private lateinit var c: AppContainer
 
+    @After fun sinHuella() { com.klsbeauty.app.auth.Huella.respuestaDePrueba = null }
+
     @Before fun datos() = runBlocking {
+        com.klsbeauty.app.auth.Huella.respuestaDePrueba = true // la dueña confirma con su huella
         c = AppContainer(ApplicationProvider.getApplicationContext())
         val r = c.repo
         r.services.upsert(ServiceEntity(1, "U02", "Uñas", "Manicure semipermanente", 38_000, supplyCost = 6_000, durationMin = 60))

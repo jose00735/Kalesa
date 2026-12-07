@@ -107,6 +107,26 @@ object Agenda {
     }
 
     /** Agenda una cita si el hueco está libre; si choca, propone las horas libres más cercanas. */
+    /** La cita (activa) que ya ocupa ese espacio, si hay; las canceladas y las inasistencias no ocupan. */
+    suspend fun ocupada(c: AppContainer, cita: AppointmentEntity): AppointmentEntity? {
+        if (cita.status == Estado.CANCELADA || cita.status == Estado.NO_ASISTIO) return null
+        val dia = fecha(cita.startMillis).toLocalDate()
+        val fin = cita.startMillis + cita.durationMin.coerceAtLeast(1) * 60_000L
+        return c.repo.appointments.between(ms(dia.atStartOfDay()), ms(dia.plusDays(1).atStartOfDay()))
+            .filter { it.id != cita.id && it.status != Estado.CANCELADA && it.status != Estado.NO_ASISTIO }
+            .firstOrNull { o -> o.startMillis < fin && cita.startMillis < o.startMillis + o.durationMin * 60_000L }
+    }
+
+    /** «No hay espacio: a esa hora está la cita de Ana (14:00, 60 min). Horas libres ese día: …» */
+    suspend fun sinEspacio(c: AppContainer, cita: AppointmentEntity, otra: AppointmentEntity): String {
+        val dia = fecha(cita.startMillis).toLocalDate()
+        val nombre = otra.clientName.ifBlank { otra.clientId?.let { c.repo.clients.get(it)?.name } ?: "otra clienta" }
+        val hora = fecha(cita.startMillis).toLocalTime()
+        val otras = libres(c, dia, cita.durationMin).sortedBy { kotlin.math.abs(it.toSecondOfDay() - hora.toSecondOfDay()) }.take(4).sorted()
+        return "No hay espacio: a esa hora ya está la cita de $nombre (${fecha(otra.startMillis).toLocalTime()}, ${otra.durationMin} min). " +
+            if (otras.isEmpty()) "Ese día está lleno." else "Horas libres ese día: ${otras.joinToString()}."
+    }
+
     suspend fun agendar(c: AppContainer, clienta: String, servicio: String, fechaTxt: String, horaTxt: String, notas: String): String {
         val dia = runCatching { LocalDate.parse(fechaTxt.trim()) }.getOrNull() ?: return "La fecha debe ir como AAAA-MM-DD (hoy es ${Reloj.hoy()})."
         val hora = runCatching { LocalTime.parse(horaTxt.trim().let { if (it.length == 4) "0$it" else it }) }.getOrNull() ?: return "La hora debe ir como HH:mm en 24 horas, por ejemplo 15:00."
@@ -119,16 +139,12 @@ object Agenda {
         if (encontradas.size > 1) return "Hay ${encontradas.size} clientas con ese nombre: " + encontradas.take(5).joinToString { "${it.name} (id ${it.id})" } + ". Pregunta cuál es o usa el id."
         val cl = encontradas.firstOrNull()
         val dur = sv.durationMin.coerceAtLeast(30)
-        val choque = c.repo.appointments.between(ms(dia.atStartOfDay()), ms(dia.plusDays(1).atStartOfDay()))
-            .filter { it.status != Estado.CANCELADA && it.status != Estado.NO_ASISTIO }
-            .firstOrNull { a -> val ai = fecha(a.startMillis); inicio.isBefore(ai.plusMinutes(a.durationMin.toLong())) && ai.isBefore(inicio.plusMinutes(dur.toLong())) }
-        if (choque != null) {
-            val otras = libres(c, dia, dur).sortedBy { kotlin.math.abs(it.toSecondOfDay() - hora.toSecondOfDay()) }.take(4).sorted()
-            return "NO SE AGENDÓ: a esa hora ya hay una cita (${fecha(choque.startMillis).toLocalTime()}, ${choque.durationMin} min). " +
-                (if (otras.isEmpty()) "Ese día está lleno." else "Horas libres ese día: ${otras.joinToString()}.") + " Pregúntale a la dueña cuál prefiere."
-        }
-        val id = c.repo.appointments.upsert(AppointmentEntity(clientId = cl?.id, clientName = cl?.name ?: clienta.trim(), serviceId = sv.id,
-            startMillis = ms(inicio), durationMin = dur, notes = notas.take(200)))
+        val nueva = AppointmentEntity(clientId = cl?.id, clientName = cl?.name ?: clienta.trim(), serviceId = sv.id,
+            startMillis = ms(inicio), durationMin = dur, notes = notas.take(200))
+        // Un espacio ocupado nunca se sobrescribe: se avisa que no hay espacio y se ofrecen otras horas.
+        ocupada(c, nueva)?.let { return "NO SE AGENDÓ. ${sinEspacio(c, nueva, it)} Dile a la dueña que no hay espacio y pregúntale cuál prefiere." }
+        // Por el historial, como en la pantalla: queda quién la agendó y se puede deshacer.
+        val id = c.repo.guardar(com.klsbeauty.app.data.Tablas.citas, nueva, com.klsbeauty.app.data.Motivo("Gerente (chat)"))
         com.klsbeauty.app.Sonda.avisar("cita", "id=$id ${cl?.name ?: clienta} ${sv.name} $inicio")
         return "Cita #$id agendada: ${cl?.name ?: "${clienta.trim()} (clienta nueva, no está en la lista)"} · ${sv.name} · $dia a las $hora (${dur} min). Queda Pendiente hasta que la dueña la confirme."
     }

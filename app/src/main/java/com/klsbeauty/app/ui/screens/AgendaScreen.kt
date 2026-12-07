@@ -137,12 +137,18 @@ fun AgendaScreen(c: AppContainer) {
             val sv = b.services.firstOrNull { it.name == v["servicio"] }
             val inicio = textToMillis(v["inicio"].orEmpty())
             if (inicio == null) { toast(ctx, "Fecha no válida"); return@FormDialog }
-            guardar(a, (a ?: AppointmentEntity(startMillis = inicio)).copy(
+            val cita = (a ?: AppointmentEntity(startMillis = inicio)).copy(
                 clientId = cl?.id, clientName = if (cl == null) v["nombre"].orEmpty().trim() else "",
                 serviceId = sv?.id, startMillis = inicio,
                 durationMin = v["dur"]?.toIntOrNull() ?: sv?.durationMin ?: 60,
                 status = v["estado"] ?: Estado.PENDIENTE, notes = v["notas"].orEmpty()
-            ))
+            )
+            // Un espacio ocupado no se sobrescribe: se avisa que no hay espacio.
+            scope.launch {
+                val otra = com.klsbeauty.app.ai.Agenda.ocupada(c, cita)
+                if (otra != null) android.widget.Toast.makeText(ctx, com.klsbeauty.app.ai.Agenda.sinEspacio(c, cita, otra), android.widget.Toast.LENGTH_LONG).show()
+                else guardar(a, cita)
+            }
         }
     }
     borrar?.let { a -> BorrarDialog("esta cita", { borrar = null }) { m -> scope.launch { c.repo.borrar(Tablas.citas, a, m) } } }

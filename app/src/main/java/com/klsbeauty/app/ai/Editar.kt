@@ -290,21 +290,6 @@ private suspend fun aplicar(c: AppContainer, t: Tabla<Any>, base: Any, cambiosTx
     return Result.success(HistorialJson.gson.fromJson(o, t.cls))
 }
 
-/** Si mueven una cita encima de otra, se avisa en vez de guardarla. */
-private suspend fun chocaCita(c: AppContainer, a: AppointmentEntity): String? {
-    if (a.status == AppointmentEntity.Estado.CANCELADA || a.status == AppointmentEntity.Estado.NO_ASISTIO) return null
-    val z = ZoneId.systemDefault()
-    val dia = Instant.ofEpochMilli(a.startMillis).atZone(z).toLocalDate()
-    val fin = a.startMillis + a.durationMin * 60_000L
-    val otra = c.repo.appointments.between(dia.atStartOfDay(z).toInstant().toEpochMilli(), dia.plusDays(1).atStartOfDay(z).toInstant().toEpochMilli())
-        .filter { it.id != a.id && it.status != AppointmentEntity.Estado.CANCELADA && it.status != AppointmentEntity.Estado.NO_ASISTIO }
-        .firstOrNull { o -> o.startMillis < fin && a.startMillis < o.startMillis + o.durationMin * 60_000L } ?: return null
-    val libres = Agenda.libres(c, dia, a.durationMin).take(6)
-    return "NO SE GUARDÓ: a esa hora ya está la cita de ${otra.clientName.ifBlank { "otra clienta" }} " +
-        "(${Instant.ofEpochMilli(otra.startMillis).atZone(z).toLocalTime()}, ${otra.durationMin} min). " +
-        (if (libres.isEmpty()) "Ese día está lleno." else "Horas libres ese día: ${libres.joinToString()}.") + " Pregúntale a la dueña."
-}
-
 // ---------- acciones ----------
 
 private suspend fun editar(c: AppContainer, l: Llamada, efectos: Efectos): String {
@@ -316,7 +301,16 @@ private suspend fun editar(c: AppContainer, l: Llamada, efectos: Efectos): Strin
     if (cambiados.isEmpty()) return "Ya estaba así; no hubo nada que cambiar."
     val motivo = arg(l, "motivo")
     if (motivo.isBlank() && t.requiereMotivo(antes, nuevo)) return "Ese cambio pide una nota (la app la exige también a mano). Pregúntale a la dueña por qué y llama de nuevo con «motivo»."
-    if (nuevo is AppointmentEntity && ("startMillis" in cambiados || "durationMin" in cambiados || "status" in cambiados)) chocaCita(c, nuevo)?.let { return it }
+    if (antes is AppointmentEntity && nuevo is AppointmentEntity) {
+        // Cambiar la clienta o el servicio de una cita es ocupar el espacio de otra persona: no se sobrescribe.
+        if (antes.status != AppointmentEntity.Estado.CANCELADA && (cambiados.any { it in setOf("clientName", "serviceId") } || antes.clientId != nuevo.clientId)) {
+            val de = antes.clientName.ifBlank { c.repo.nombres.clienta(antes.clientId) }
+            return "NO SE GUARDÓ: ese espacio ya es de la cita de $de y no se sobrescribe con otra clienta u otro servicio. " +
+                "Si quieres agendar a alguien más, usa agendar_cita en una hora libre (huecos_agenda). Si la dueña quiere corregir esa cita, que lo haga en Agenda → Editar."
+        }
+        if ("startMillis" in cambiados || "durationMin" in cambiados || "status" in cambiados)
+            Agenda.ocupada(c, nuevo)?.let { return "NO SE GUARDÓ. " + Agenda.sinEspacio(c, nuevo, it) + " Pregúntale a la dueña." }
+    }
     c.repo.guardar(t, nuevo, Motivo(motivo.ifBlank { "Pedido en el chat" }.let { "Gerente (chat): $it" }))
     val detalle = t.detalle(Accion.EDITAR, antes, nuevo, c.repo.nombres).replace("\n", " · ")
     efectos.lineas += "${Efectos.EDITADO} ${t.titulo(nuevo, c.repo.nombres)}: $detalle"
@@ -353,6 +347,8 @@ private suspend fun borrarDato(c: AppContainer, l: Llamada, efectos: Efectos): S
     val motivo = arg(l, "motivo")
     if (motivo.isBlank()) return "Para borrar hace falta el motivo. Pregúntaselo a la dueña."
     val titulo = t.titulo(e, c.repo.nombres)
+    if (!com.klsbeauty.app.auth.Huella.confirmar("Borrar: $titulo", "Lo pidió el gerente en el chat. Motivo: $motivo"))
+        return "NO SE BORRÓ NADA: la dueña no confirmó con su huella. Díselo y no insistas."
     val m = Motivo("Gerente (chat): $motivo")
     if (e is ClientEntity) c.repo.borrarClienta(e, m) else c.repo.borrar(t, e, m)
     efectos.lineas += "${Efectos.BORRADO} $titulo"
@@ -378,6 +374,9 @@ private suspend fun deshacerCambio(c: AppContainer, l: Llamada, efectos: Efectos
     val ch = c.repo.changes.get(id) ?: return "No hay ningún cambio #$id."
     if (ch.accion == Accion.BORRAR) return "Ese es un borrado: usa restaurar."
     if (!c.repo.sePuedeDeshacer(ch)) return "El cambio #$id ya no se puede deshacer (ya se deshizo o pasaron más de 7 días)."
+    // Deshacer una creación borra el registro: también con huella.
+    if (ch.accion == Accion.CREAR && !com.klsbeauty.app.auth.Huella.confirmar("Borrar: ${ch.titulo}", "Deshacer su creación lo borra. Lo pidió el gerente en el chat."))
+        return "NO SE DESHIZO: la dueña no confirmó con su huella."
     c.repo.deshacer(ch, "Gerente (chat): " + arg(l, "motivo").ifBlank { "deshacer ${ch.titulo}" })
     efectos.lineas += "${Efectos.RESTAURADO} se deshizo «${ch.titulo}»"
     return "Listo, se deshizo: ${ch.titulo} (${ch.detalle.replace("\n", " · ").take(200)})."

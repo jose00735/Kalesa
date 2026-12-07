@@ -39,7 +39,10 @@ fun MotivoDialog(titulo: String, confirmar: String, onDismiss: () -> Unit, onCon
 
 @Composable
 fun BorrarDialog(que: String, onDismiss: () -> Unit, onConfirm: (Motivo) -> Unit) =
-    MotivoDialog("¿Borrar $que?", "Borrar", onDismiss, onConfirm)
+    MotivoDialog("¿Borrar $que?", "Borrar", onDismiss) { m ->
+        // Siempre con la huella (o el PIN del teléfono) antes de borrar.
+        com.klsbeauty.app.auth.Huella.pedir("Borrar $que", "Motivo: ${m.nota}") { onConfirm(m) }
+    }
 
 /** Devuelve una función "guardar": pide motivo solo si el cambio lo exige, y si no guarda directo. */
 @Composable
