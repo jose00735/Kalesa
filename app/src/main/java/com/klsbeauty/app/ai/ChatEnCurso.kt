@@ -55,6 +55,8 @@ object ChatEnCurso {
         val app = ctx.applicationContext
         pensando.value = true
         enVivo.value = ""
+        // Mantiene viva la conexión si cambias de app mientras responde.
+        com.klsbeauty.app.notify.ServicioGerente.iniciar(app)
         scope.launch {
             try {
                 Conversaciones.guardar(c.repo, ChatMensajeEntity.DUENA, pregunta)
