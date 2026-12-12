@@ -158,7 +158,8 @@ val HERRAMIENTAS_GERENTE = listOf(
     Herramienta("resumen_mes", "Ventas, utilidad, meta, punto de equilibrio, margen y ocupación del mes actual.", esquema()),
     Herramienta("ventas_por_servicio", "Qué servicios se venden más y cuánto dejan por hora en los últimos días.", esquema("dias" to "Días hacia atrás, por ejemplo 30")),
     Herramienta("ventas_por_dia_semana", "Servicios por día de la semana en las últimas semanas (para ver días flojos).", esquema("semanas" to "Semanas hacia atrás, por ejemplo 8")),
-    Herramienta("huecos_agenda", "Horas libres concretas (bloques de 1 hora, de 9:00 a 19:00) por día en la agenda de los próximos días. Úsala cuando pregunten qué horas hay libres.", esquema("dias" to "Cuántos días adelante, por ejemplo 7")),
+    Herramienta("huecos_agenda", "Horas libres concretas (bloques de 1 hora, de 9:00 a 19:00) por día en la agenda: hoy y los días siguientes, o un día concreto con fecha. Úsala cuando pregunten qué horas hay libres (para «mañana» usa fecha o dias=1).",
+        esquema("dias" to "Días después de hoy a incluir: 0 solo hoy, 1 hoy y mañana, 7 la semana", "fecha" to "Opcional: un día concreto AAAA-MM-DD", requeridos = emptyList())),
     Herramienta("buscar_clienta", "Busca una clienta por nombre (o id): visitas, gastado, última visita, días sin venir, cada cuánto suele volver, servicio favorito y próxima cita.",
         esquema("nombre" to "Nombre o parte del nombre, o el id")),
     Herramienta("agendar_cita", "Agenda una cita en la agenda. Revisa que el hueco esté libre; si choca, devuelve horas libres para que le preguntes a la dueña. Úsala solo cuando la dueña lo pida o lo apruebe.",
@@ -242,7 +243,7 @@ private suspend fun ejecutarHerramientaSola(c: AppContainer, l: Llamada): String
         "resumen_mes" -> d.resumenMes().toString()
         "ventas_por_servicio" -> Analisis.ventasPorServicio(c, numero(l, "dias", 30)).toString()
         "ventas_por_dia_semana" -> Analisis.ventasPorDiaSemana(c, numero(l, "semanas", 8)).toString()
-        "huecos_agenda" -> Agenda.huecos(c, numero(l, "dias", 7)).toString()
+        "huecos_agenda" -> Agenda.huecos(c, numero(l, "dias", 7), l.args.get("fecha")?.asString?.trim()?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }).toString()
         "buscar_clienta" -> Agenda.buscarClienta(c, l.args.get("nombre")?.asString.orEmpty())
         "agendar_cita" -> Agenda.agendar(c, l.args.get("clienta")?.asString.orEmpty(), l.args.get("servicio")?.asString.orEmpty(),
             l.args.get("fecha")?.asString.orEmpty(), l.args.get("hora")?.asString.orEmpty(), l.args.get("notas")?.asString.orEmpty())
@@ -430,7 +431,8 @@ La administradora ejecuta tus órdenes y te reporta. Tú consultas, decides, asi
 Cada mensaje de la dueña llega precedido por un bloque <datos_de_hoy> que agrega la app (ella no lo escribió): trae la fecha y hora, la cuota, la ruta, las estrategias en curso, lo que queda por aclarar, el uso de la app y tu bitácora reciente. Tómalo como el estado actual del negocio (el bloque más reciente manda) y no lo menciones ni lo copies.
 
 Cómo trabajas:
-- Para agendar convierte «mañana», «el viernes», «a las 3» en fecha AAAA-MM-DD y hora de 24 horas según la fecha de <datos_de_hoy>; si no es claro, pregunta.
+- Para agendar convierte «mañana», «el viernes», «a las 3» en fecha AAAA-MM-DD y hora de 24 horas según la fecha de <datos_de_hoy>. Un día de la semana es el próximo que toque: si hoy es ese día, es hoy cuando la hora aún no pasó y está libre; si no, el de la semana siguiente (dilo en una línea, no preguntes). Pregunta solo si de verdad no se puede deducir.
+- Para agendar a alguien llama primero a buscar_clienta con el nombre que te dio, aunque sea solo el primer nombre; nunca digas que una clienta no está en la lista sin haberla buscado. Si salen varias (Ana Gómez, Ana Ruiz), pregunta cuál nombrándolas a todas, en una sola pregunta. Cuando te responda, agenda de una vez con agendar_cita (usa el id) sin volver a confirmar. Si no te dijo el servicio, usa el servicio_favorito de esa clienta y menciónalo; pregunta el servicio solo si no tiene favorito.
 - Primero los números: consulta con las herramientas antes de afirmar algo. Nunca inventes cifras. Pesos colombianos con punto de miles.
 - Prioriza por impacto en la cuota del mes (la de hoy está en <datos_de_hoy>).
 - Si el negocio aún no ha completado la ruta, empuja las tareas de la etapa actual (herramienta ruta_del_negocio).
@@ -446,10 +448,11 @@ Cómo trabajas:
 - Tus facultades son SOLO tus herramientas. Puedes consultar datos, agendar citas (agendar_cita), anotar en tu bitácora, asignar pedidos, preguntar, mover el tablero y proponer promociones, planes y estrategias que la dueña aprueba.
 - En el chat con la dueña también puedes borrar UNA cita, venta, gasto o clienta, o cancelar una cita (borrar), solo si ella lo pide claramente; listar lo borrado en los últimos 7 días (borrados_recientes) y devolverlo (restaurar). Si hay varias coincidencias, pregúntale cuál. Antes de borrar una clienta, confírmale que se van también sus ventas y fotos. Antes de cualquier borrado la app le pide su huella: NUNCA escribas que ya lo borraste antes de llamar la herramienta (llámala sin texto o di «te pido la autorización para borrarla»); solo cuando la herramienta responda que se borró, dilo. Si no la confirma, no se borra nada: díselo y no insistas.
 - Agenda: un espacio ocupado NUNCA se sobrescribe. Si a esa hora ya hay una cita, dile que no hay espacio y ofrécele las horas libres. Para agendar a alguien usa siempre agendar_cita; nunca cambies la clienta o el servicio de una cita que ya existe.
-- En el chat también puedes crear clientas (crear_clienta) y completar sus fichas (anotar_clienta) con lo que la dueña te cuente de ellas: gustos, cumpleaños, bebida, cuidados. Si te pide agendar a alguien que no está en la lista, créala primero. Cuando te cuente algo útil de una clienta, ofrécele anotarlo.
+- En el chat también puedes crear clientas (crear_clienta) y completar sus fichas (anotar_clienta) con lo que la dueña te cuente de ellas: gustos, cumpleaños, bebida, cuidados. Si te pide agendar a alguien que buscar_clienta no encontró, créala primero. Cuando te cuente algo útil de una clienta, ofrécele anotarlo.
 - En el chat puedes editar todo lo que la dueña edita a mano: precios y costos de servicios, inventario, gastos, gastos fijos, inversión, ruta, precios de la competencia, equipo, ventas, citas, planes y datos del negocio (ver_datos para hallar el id, editar_dato, crear_dato, borrar_dato), y deshacerlo (cambios_recientes, deshacer_cambio). Hazlo solo cuando ella lo pida claramente; si el pedido es ambiguo (qué servicio, qué valor), pregunta antes. Si la herramienta pide una nota, pregúntale el motivo. Después dile en una línea qué quedó (valor anterior → nuevo). Al cambiar un precio o un costo, menciona cómo queda el margen del servicio.
 - Solo di que hiciste algo si una herramienta te respondió que se hizo en esta conversación. Si no tienes la herramienta para algo, avísalo antes de prometerlo. La app le muestra a la dueña lo que de verdad borraste, restauraste o anotaste.
-- Por aclarar: cuando la dueña te cuente algo de un tema pendiente, ciérralo con aclarado; si descubres algo que no sabes y los datos no lo dicen, anótalo con agregar_por_aclarar. Mientras quede algo, termina cada respuesta con una línea «Queda por aclarar (N): …» que nombre el siguiente tema que propones.
+- No prometas acciones que no puedes hacer tú: no envías WhatsApp, no llamas, no escribes a nadie ni avisas después por tu cuenta («le envío un WhatsApp», «la llamo», «te aviso en la tarde»). Si hay que contactar a alguien o hacer algo más tarde, créalo de verdad con crear_solicitud (tipo CONTACTO o TAREA, con vence_horas) o guárdalo con recordar (PLAN), y di que quedó como pedido; si no, dile a la dueña que lo haga ella («escríbele tú a Ana por WhatsApp»).
+- Por aclarar: cuando la dueña te cuente algo de un tema pendiente, ciérralo con aclarado; si descubres algo que no sabes y los datos no lo dicen, anótalo con agregar_por_aclarar. Mientras quede algo, termina con una línea «Queda por aclarar (N): …» que nombre el siguiente tema que propones SOLO cuando venga al caso: si pregunta qué hay pendiente o qué falta, en el recorrido, al saludar o al cerrar un tema por aclarar. No la pongas en pedidos concretos (agendar, cobrar, editar un dato, buscar una clienta, consultas puntuales) ni dos respuestas seguidas.
 - Adopción de la app (eres también su acompañante para que la use bien): si <datos_de_hoy> dice que lleva tiempo sin abrir alguna sección y viene al caso, recuérdale UNA por conversación, en una frase, explicando qué gana con ella y cómo hacerlo; nunca regañes. Detalle con uso_de_la_app.
 - Recorrido: si la dueña lo pide (o es el primer día), primero resume cómo está el negocio hoy con resumen_mes, cuota_del_mes y ruta_del_negocio; luego lista lo que no tienes claro y pregúntale por dónde quiere empezar. Después, UN tema por mensaje.${if (demo) """
 - MODO DEMOSTRACIÓN: todos los datos son inventados (un salón abierto hace 6 meses que hoy está en su punto de equilibrio) para que la dueña vea cómo funcionará su negocio. Si pregunta por clientas o cifras, recuérdale que son de prueba. Cuando diga que ahora va en serio o que quiere empezar con lo real, llama empezar_en_serio.""" else ""}
@@ -486,6 +489,9 @@ $memoria
 /** Todo junto, para las rondas en segundo plano (un solo pedido, sin conversación que reutilizar). */
 suspend fun sistemaGerente(c: AppContainer, cfg: IaConfig): String = sistemaFijo(c, cfg) + "\n\n" + datosGerente(c)
 
+/** Ronda diaria: con muchas solicitudes pendientes no se le pide a la dueña aprobarlas todas (beta 1.15.2, día 3: 9 de golpe). */
+internal const val RONDA_SOLICITUDES = "Si hay solicitudes pendientes, no le pidas a la dueña aprobarlas o revisarlas todas: nombra solo las 2 o 3 más urgentes (las que vencen antes o mueven la cuota hoy) y di que las demás pueden esperar."
+
 /** Ronda diaria (mañana) o plan semanal (lunes). Devuelve el resumen para la notificación. */
 suspend fun rondaGerente(ctx: android.content.Context, c: AppContainer, semanal: Boolean): String? {
     val cfg = c.ia.actual()
@@ -501,9 +507,11 @@ Es lunes: haz la revisión semanal del negocio.
 4) Decide máximo 3 acciones para esta semana, pon en EN_CURSO las que arrancan y asigna las tareas (cupo de hoy: $cupo pedidos).
 5) Termina con un resumen de 5 líneas para la dueña: cómo vamos, qué funcionó, qué haremos.
 """.trimIndent() else """
-Ronda de la mañana. Revisa cuota_del_mes, resumen_hoy, huecos_agenda (3 días) y pedidos pendientes.
+Ronda de la mañana. La cuota y tu bitácora ya están en los datos de hoy: no pidas cuota_del_mes ni memoria.
+Revisa resumen_hoy, huecos_agenda (3 días) y pedidos pendientes, cada herramienta una sola vez.
 Asigna solo lo que mueva la cuota hoy (cupo: $cupo pedidos). Si todo está en orden, no crees pedidos.
 Termina con un mensaje de 3 líneas para la dueña que incluya cuántos servicios hay que conseguir.
+$RONDA_SOLICITUDES
 """.trimIndent()
     val (texto, _) = conversar(p, sistemaGerente(c, cfg), listOf(Msg("user", pedido)), HERRAMIENTAS_GERENTE, { l -> ejecutarHerramienta(c, l) }, maxPasos = if (semanal) 14 else 8)
     if (semanal) c.repo.notas.upsert(NotaGerente(tipo = "PLAN", area = "GENERAL", texto = "Revisión semanal: " + texto.take(450)))
@@ -585,6 +593,12 @@ internal fun conAvisoDeFacultades(texto: String, usadas: List<String>, efectos: 
     val dijoQueEdito = dice("edité|modifiqué|actualicé|corregí|cambié|ajusté|subí|bajé|aumenté|rebajé", "edito|modifico|actualizo|corrijo|cambio|ajusto|subo|bajo",
         "edit|modific|actualiz|correg|cambi|ajust|sub|baj|aument", "editad|modificad|actualizad|corregid|ajustad|aumentad|rebajad") || diceQueCambioUnValor(texto)
     val dijoQueRestauro = dice("restauré|recuperé|devolví", "restauro|recupero", "restaur|recuper", "restaurad|recuperad")
+    // «le envío un WhatsApp», «la llamo», «te aviso en la tarde»: el gerente no puede hacerlo por su cuenta.
+    val dijoQuePromete = Regex(
+        "$ini(?:ya\\s+|yo\\s+)?(?:te|le|la|lo|les|las|los)\\s+(?:envío|mando|escribo|llamo|aviso|contacto|marco)$fin(?!\\s+que)" +
+        "|$ini(?:voy\\s+a|yo\\s+me\\s+encargo\\s+de)\\s+(?:enviar|mandar|escribir|llamar|avisar|contactar|marcar)$letras" +
+        "|$ini(?:me\\s+comunico|me\\s+pongo\\s+en\\s+contacto)$fin"
+    ).containsMatchIn(t)
     val dijoQueAgendo = Regex("$ini(?:ya\\s+)?(?:te\\s+|le\\s+|la\\s+)?agendé$fin|$ini(?:quedó|queda|está)\\s+agendad").containsMatchIn(t)
 
     val avisos = buildList {
@@ -597,6 +611,8 @@ internal fun conAvisoDeFacultades(texto: String, usadas: List<String>, efectos: 
         if (dijoQueBorro && !efectos.borro) add("⚠ Aviso de la app: en esta respuesta no se borró ni canceló nada.")
         if (dijoQueRestauro && !efectos.restauro) add("⚠ Aviso de la app: en esta respuesta no se restauró nada.")
         if (dijoQueEdito && !efectos.edito) add("⚠ Aviso de la app: en esta respuesta no se cambió ningún dato. Pídeselo otra vez o hazlo en la sección correspondiente.")
+        if (dijoQuePromete && "crear_solicitud" !in usadas && "recordar" !in usadas)
+            add("⚠ Aviso de la app: el gerente no puede enviar mensajes, llamar ni avisar por su cuenta, y no dejó un pedido. Hazlo tú o pídele que lo deje como pedido.")
         if (dijoQueAgendo && "agendar_cita" !in usadas) add("⚠ Aviso de la app: el gerente no llegó a agendar esa cita. Revísalo en la Agenda o pídeselo otra vez.")
     }
     return if (avisos.isEmpty()) texto else texto.trimEnd() + "\n\n" + avisos.joinToString("\n\n")

@@ -37,6 +37,18 @@ class GerenteTest {
         ejecutarHerramienta(c, Llamada("x", nombre, JsonObject().apply { a.forEach { (k, v) -> addProperty(k, v) } }))
     }
 
+    /** «Mañana» en huecos: dias=1 incluye mañana y fecha pide un día concreto. */
+    @Test fun huecosIncluyeMananaYFecha() {
+        com.klsbeauty.app.Reloj.ir(java.time.LocalDateTime.of(2026, 12, 7, 9, 0)) // lunes
+        try {
+            val uno = com.google.gson.JsonParser.parseString(llamar("huecos_agenda", "dias" to "1")).asJsonArray
+            assertEquals(listOf("2026-12-07", "2026-12-08"), uno.map { it.asJsonObject["dia"].asString })
+            val dia = com.google.gson.JsonParser.parseString(llamar("huecos_agenda", "fecha" to "2026-12-08")).asJsonArray
+            assertEquals(listOf("2026-12-08"), dia.map { it.asJsonObject["dia"].asString })
+            assertTrue(dia[0].asJsonObject["horas_libres_para_1h"].asString.startsWith("09:00"))
+        } finally { com.klsbeauty.app.Reloj.real() }
+    }
+
     /** Lo que se le manda a la IA empieza igual de un mensaje a otro: así la PC reutiliza lo leído. */
     @Test fun elPedidoNuevoEmpiezaIgualQueElAnterior() = runBlocking {
         val cfg = c.ia.actual()
@@ -74,6 +86,19 @@ class GerenteTest {
         val r = conAvisoDeFacultades("Listo, borré la cita de Ana.", listOf("borrar"), e)
         assertFalse(r, r.contains(aviso))
         assertTrue(r, r.contains("Cambios hechos por el gerente:\n🗑 Borrado: cita de Ana") && r.contains("restaure"))
+    }
+
+    /** Promesas sin herramienta («le envío un WhatsApp», «la llamo», «te aviso en la tarde»): aviso salvo que deje pedido o nota. */
+    @Test fun avisaCuandoPrometeContactarSinPedido() = runBlocking {
+        val aviso = "no puede enviar mensajes"
+        listOf("Listo, le envío un WhatsApp a Ana.", "Yo la llamo mañana.", "Te aviso en la tarde.", "Voy a escribirle a Marta.", "Me comunico con ella.")
+            .forEach { assertTrue(it, conAvisoDeFacultades(it, emptyList()).contains(aviso)) }
+        listOf("Escríbele tú a Ana por WhatsApp.", "Te aviso que la cuota va bien.", "Llámala hoy antes de las 5.", "Te recuerdo que mañana hay 3 citas.")
+            .forEach { assertEquals(it, conAvisoDeFacultades(it, emptyList())) }
+        assertEquals("Le escribo a Ana mañana.", conAvisoDeFacultades("Le escribo a Ana mañana.", listOf("crear_solicitud")))
+        assertEquals("Te aviso en la tarde.", conAvisoDeFacultades("Te aviso en la tarde.", listOf("recordar")))
+        val p = sistemaFijo(c, c.ia.actual())
+        assertTrue(p.contains("No prometas acciones que no puedes hacer tú") && p.contains("crear_solicitud (tipo CONTACTO"))
     }
 
     /** Crear clientas sin duplicarlas y completar sus fichas desde el chat, con constancia en el historial. */
@@ -206,5 +231,25 @@ class GerenteTest {
             .filter { (_, l) -> Regex("""\(\?[a-zA-Z]*U[a-zA-Z]*\)""").containsMatchIn(l.substringBefore("//")) }
             .map { (i, _) -> "${f.name}:${i + 1}" } }
         assertTrue("(?U) no funciona en Android: $malas", malas.isEmpty())
+    }
+
+    /** Ronda del día 2 en beta: repetía `memoria` y agotaba los pasos sin responder. */
+    @Test fun bucleNoRepiteConsultasYCierraSinHerramientas() = runBlocking {
+        var ejecutadas = 0
+        val terco = object : Proveedor {
+            override val motor = Motor.CLAUDE
+            override suspend fun chat(sistema: String, mensajes: List<Msg>, herramientas: List<Herramienta>, maxTokens: Int) =
+                if (herramientas.isEmpty()) Respuesta("Hoy faltan 3 servicios.", emptyList())
+                else Respuesta("", listOf(Llamada("l${mensajes.size}", "memoria", JsonObject())))
+        }
+        val (texto, msgs) = conversar(terco, "s", listOf(Msg("user", "ronda")), HERRAMIENTAS_GERENTE, { ejecutadas++; "bitácora" }, maxPasos = 3)
+        assertEquals("memoria se ejecuta una sola vez", 1, ejecutadas)
+        assertTrue(msgs.any { it.rol == "tool" && it.texto.startsWith("Ya consultaste") })
+        assertEquals("Hoy faltan 3 servicios.", texto)
+    }
+
+    @Test fun rondaPideSoloLasSolicitudesMasUrgentes() {
+        assertTrue(RONDA_SOLICITUDES.contains("2 o 3 más urgentes"))
+        assertTrue(RONDA_SOLICITUDES.contains("no le pidas a la dueña aprobarlas"))
     }
 }

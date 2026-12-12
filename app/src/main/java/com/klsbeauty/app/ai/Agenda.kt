@@ -70,6 +70,10 @@ object Agenda {
                     addProperty("proxima_cita", citas.filter { it.clientId == cl.id }.minByOrNull { it.startMillis }?.let { fecha(it.startMillis).toString() } ?: "ninguna")
                 })
             }
+            if (encontradas.size > 1) add(JsonObject().apply {
+                addProperty("nota", "Hay ${encontradas.size} clientas con ese nombre: pregúntale a la dueña cuál es nombrándolas (" +
+                    encontradas.take(5).joinToString(" / ") { it.name } + ") y, cuando responda, agenda con su id sin volver a confirmar.")
+            })
         }.toString()
     }
 
@@ -92,10 +96,12 @@ object Agenda {
         return out
     }
 
-    suspend fun huecos(c: AppContainer, dias: Int): JsonArray {
+    /** Huecos de hoy y los [dias] siguientes (dias=1: hoy y mañana), o solo de [fecha] si viene. */
+    suspend fun huecos(c: AppContainer, dias: Int, fecha: LocalDate? = null): JsonArray {
         val hoy = Reloj.hoy()
+        val rango = if (fecha != null) listOf(fecha) else (0..dias.coerceIn(0, 14)).map { hoy.plusDays(it.toLong()) }
         return JsonArray().apply {
-            (0 until dias.coerceIn(1, 14)).map { hoy.plusDays(it.toLong()) }.forEach { d ->
+            rango.forEach { d ->
                 if (!trabaja(c, d)) return@forEach
                 val l = libres(c, d)
                 add(JsonObject().apply {

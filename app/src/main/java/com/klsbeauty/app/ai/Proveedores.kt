@@ -290,17 +290,38 @@ suspend fun conversar(
     ejecutar: suspend (Llamada) -> String, maxPasos: Int = 6
 ): Pair<String, List<Msg>> {
     val msgs = historial.toMutableList()
+    // Consultas ya hechas en este pedido (nombre + argumentos): no se repiten hasta que algo cambie datos.
+    val vistas = mutableMapOf<String, String>()
     repeat(maxPasos) {
         val r = p.chat(sistema, msgs, if (p.usaHerramientas) herramientas else emptyList())
         msgs += Msg("assistant", r.texto, r.llamadas)
         if (r.llamadas.isEmpty()) return r.texto to msgs
         for (l in r.llamadas) {
-            val salida = runCatching { ejecutar(l) }.getOrElse { "Error: ${it.message}" }
+            val clave = l.nombre + l.args.toString()
+            val previa = vistas[clave]
+            val salida = if (previa != null) "Ya consultaste esto en este pedido; no lo repitas. Resultado de antes:\n$previa"
+                else runCatching { ejecutar(l) }.getOrElse { "Error: ${it.message}" }.also {
+                    if (l.nombre in CONSULTAS) vistas[clave] = it else vistas.clear()
+                }
             msgs += Msg("tool", salida, idLlamada = l.id)
         }
     }
+    // Se acabaron los pasos: una última vuelta sin herramientas para que cierre con lo que ya tiene.
+    val cierre = runCatching {
+        p.chat(sistema, msgs + Msg("user", "Ya no puedes usar más herramientas. Responde ahora con lo que ya averiguaste."), emptyList())
+    }.getOrNull()?.texto?.trim().orEmpty()
+    if (cierre.isNotBlank()) return cierre to (msgs + Msg("assistant", cierre))
     return "No terminé de procesar el pedido; intenta preguntarlo más simple." to msgs
 }
+
+/** Herramientas que solo leen: repetirlas con los mismos argumentos no aporta nada. */
+internal val CONSULTAS = setOf(
+    "cuota_del_mes", "resumen_hoy", "resumen_mes", "ventas_por_servicio", "ventas_por_dia_semana", "huecos_agenda",
+    "buscar_clienta", "clientas_top", "clientas_en_riesgo", "retencion", "inventario_alertas", "proximas_citas",
+    "servicios", "competencia", "comparar_periodos", "memoria", "ruta_del_negocio", "calendario_comercial",
+    "manual_estrategias", "tablero", "membresias", "por_aclarar", "uso_de_la_app", "ver_datos",
+    "cambios_recientes", "borrados_recientes"
+)
 
 /** Extrae el primer objeto JSON de un texto (los modelos a veces lo rodean de explicaciones). */
 fun extraerJson(texto: String): JsonObject? {

@@ -126,4 +126,20 @@ class SimuladorTest {
         assertTrue(eventos.any { "\"tipo\":\"herramienta\"" in it && "agendar_cita" in it })
         assertTrue("fechas simuladas no avanzan", eventos.map { it.substringAfter("\"simulada\":\"").take(10) }.distinct().size >= 15)
     }
+
+    @Test fun duenaNoRepiteSuMensaje() = runBlocking {
+        val pedidos = mutableListOf<String>()
+        val respuestas = ArrayDeque(listOf("Agéndame a Laura mañana a las 3.", "listo, gracias"))
+        val (msg, reintento) = siguienteSinRepetir("agendame a laura mañana a las 3", "Escribe tu siguiente mensaje") { pedidos += it; respuestas.removeFirst() }
+        assertEquals("listo, gracias", msg)
+        assertTrue(reintento)
+        assertEquals(2, pedidos.size)
+        assertTrue("el reintento debe pedir variar", "No lo repitas" in pedidos[1])
+
+        pedidos.clear()
+        val (otro, sinReintento) = siguienteSinRepetir("hola", "Escribe") { pedidos += it; "FIN" }
+        assertEquals("FIN", otro)
+        assertFalse(sinReintento)
+        assertEquals(1, pedidos.size)
+    }
 }

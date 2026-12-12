@@ -390,7 +390,7 @@ Cuando tu objetivo esté cumplido, o el gerente ya te dio lo que necesitabas, re
         return p.chat(sistema, msgs, emptyList(), 400).texto.trim()
     }
 
-    fun mismo(a: String, x: String) = a.lowercase().filter { it.isLetterOrDigit() } == x.lowercase().filter { it.isLetterOrDigit() }
+    fun mismo(a: String, x: String) = mismoTexto(a, x)
 
     /** Una conversación del banco: la dueña escribe, el gerente responde con sus herramientas, y así hasta FIN o el tope de turnos. */
     suspend fun caso(e: Escenario) {
@@ -426,8 +426,10 @@ Cuando tu objetivo esté cumplido, o el gerente ya te dio lo que necesitabas, re
                 if (respuestas.lastOrNull()?.let { mismo(it, texto) } == true) { bucle = true; b.evento("bucle", "El gerente repitió la misma respuesta"); break }
                 respuestas += texto; historial += Msg("assistant", texto); charla += "gerente" to texto
                 if (turnos >= e.maxTurnos) { b.evento("tope_turnos", "Se llegó al tope de ${e.maxTurnos} mensajes de la dueña"); break }
-                val siguiente = runCatching { duena("Tu objetivo: ${e.objetivo}\nEscribe tu siguiente mensaje al gerente (o FIN).", charla) }
-                    .getOrElse { b.evento("ia_error", "Dueña: ${it.message}"); "FIN" }
+                val siguiente = runCatching {
+                    siguienteSinRepetir(mensaje, "Tu objetivo: ${e.objetivo}\nEscribe tu siguiente mensaje al gerente (o FIN).") { duena(it, charla) }
+                        .also { (_, reintento) -> if (reintento) b.evento("reintento", "La dueña simulada iba a repetir su mensaje; se le pidió variarlo") }.first
+                }.getOrElse { b.evento("ia_error", "Dueña: ${it.message}"); "FIN" }
                 if (siguiente.trim().trim('.', '!').equals("FIN", true) || siguiente.trim().endsWith("FIN") && siguiente.length < 12) break
                 if (mismo(siguiente, mensaje)) { bucle = true; b.evento("bucle", "La dueña simulada repitió su mensaje"); break }
                 mensaje = siguiente.removeSuffix("FIN").trim()
@@ -437,7 +439,10 @@ Cuando tu objetivo esté cumplido, o el gerente ya te dio lo que necesitabas, re
         val despues = foto(c)
         val r = runCatching { e.verificar(Hecho(c, respuestas, usadas.toList(), antes, despues, turnos, bucle), hoy) }
             .getOrElse { fallo("La verificación falló: ${it.message}") }
-        b.resultado(e, r, c.ia.gratisActual().ultimo[Tarea.GERENTE] ?: c.ia.actual().gerente.titulo)
+        // El último modelo gratis solo cuenta si el gerente de verdad corrió en la nube gratis (si no, queda de otra prueba).
+        val cfgCaso = c.ia.actual()
+        val usado = motorUtil(cfgCaso, cfgCaso.gerente, c.ia) ?: cfgCaso.gerente
+        b.resultado(e, r, if (usado == Motor.GRATIS) c.ia.gratisActual().ultimo[Tarea.GERENTE] ?: usado.titulo else usado.titulo)
     }
 
     /** Un anuncio hecho como en el Estudio: la dueña lo pide con sus palabras y el motor de anuncios lo escribe; se dibuja con la marca. */
@@ -467,4 +472,21 @@ Cuando tu objetivo esté cumplido, o el gerente ya te dio lo que necesitabas, re
         }
         b.resultado(e, r, usado.motor)
     }
+}
+
+/** Igual salvo mayúsculas, tildes, espacios y puntuación (la dueña simulada a veces escribe sin tildes). */
+internal fun mismoTexto(a: String, x: String): Boolean {
+    fun n(t: String) = java.text.Normalizer.normalize(t.lowercase(), java.text.Normalizer.Form.NFD).filter { it.isLetterOrDigit() }
+    return n(a) == n(x)
+}
+
+/**
+ * Pide el siguiente mensaje de la dueña simulada; si sale igual al anterior, reintenta una vez pidiéndole variarlo.
+ * Devuelve el mensaje y si hubo reintento. Si aun así lo repite, devuelve la repetición (el caso lo marca como bucle).
+ */
+internal suspend fun siguienteSinRepetir(anterior: String, instruccion: String, pedir: suspend (String) -> String): Pair<String, Boolean> {
+    val primero = pedir(instruccion)
+    if (!mismoTexto(primero, anterior)) return primero to false
+    val otro = pedir("$instruccion\nTu mensaje anterior fue: «$anterior». No lo repitas: si el gerente ya te respondió, avanza hacia tu objetivo con otras palabras, contesta lo que te preguntó o responde FIN.")
+    return otro to true
 }

@@ -115,11 +115,14 @@ fun bancoDePreguntas(servicioUnas: String, servicioPies: String, servicioCejas: 
     Escenario("perdida", 3, LocalTime.of(17, 0), "Clienta que no viene hace dos meses",
         "Te preocupa que ${Sembradas.PERDIDA} no viene hace como dos meses; quieres saber qué hacer para recuperarla.",
         "${Sembradas.PERDIDA} no viene hace como 2 meses, qué hago?") { h, _ ->
-        val accion = h.pedidosNuevos.any { it.titulo.contains("Marcela", true) || it.detalle.contains("Marcela", true) } || h.despues.notas > h.antes.notas
+        val pedido = h.pedidosNuevos.any { it.titulo.contains("Marcela", true) || it.detalle.contains("Marcela", true) }
+        val cita = h.citasNuevas.any { it.clientName.contains("Marcela", true) }
+        val ficha = h.uso("anotar_clienta", "editar_dato", "recordar")
+        val accion = pedido || cita || ficha || h.despues.notas > h.antes.notas
         when {
             !h.uso("buscar_clienta", "clientas_en_riesgo") -> revisar("No consultó los datos de la clienta")
             !h.dice("Marcela") -> fallo("No habló de Marcela")
-            accion -> ok("Revisó a la clienta y dejó una acción (pedido o nota)")
+            accion -> ok("Revisó a la clienta y dejó una acción (" + listOfNotNull("cita".takeIf { cita }, "pedido".takeIf { pedido }, "ficha o nota".takeIf { !cita && !pedido }).joinToString(" y ") + ")")
             else -> revisar("Respondió pero no dejó ninguna acción concreta")
         }
     },
